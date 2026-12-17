@@ -7,11 +7,12 @@ import { prettyDate, todayStr } from "@/lib/dates";
 import { can, MILESTONES } from "@/lib/types";
 import { PageHead, Card, CardHead, Kpi, Badge, Empty, Progress, Note } from "@/components/ui";
 import { Drawer } from "@/components/Drawer";
-import { ConfirmAction } from "@/components/ConfirmAction";
+import { ConfirmAction, InlineButton } from "@/components/ConfirmAction";
 import { GoalForm } from "@/components/forms/GoalForm";
 import { Ring } from "@/components/charts";
 import { Icon } from "@/components/icons";
-import { deleteGoal, saveGoal } from "@/app/actions/finance";
+import { deleteGoal, saveGoal, setCompanyGoal } from "@/app/actions/finance";
+import { companyGoalId, pickCompanyGoal } from "@/lib/companyGoal";
 import { streams, people, teams } from "@/lib/lookups";
 
 export const dynamic = "force-dynamic";
@@ -51,8 +52,10 @@ export default async function GoalsPage({
   const atRisk = rows.filter((g) => g.progress.status === "At Risk");
   const totalTarget = active.reduce((s, g) => s + g.progress.targetBase, 0);
   const totalAchieved = active.reduce((s, g) => s + g.progress.achieved, 0);
-  const companyGoal = active.filter((g) => g.metric === "Total revenue").sort((a, b) => b.progress.percent - a.progress.percent)[0];
   const canManage = can(user!.role, "manage:goals");
+  const isOwner = can(user!.role, "manage:settings");
+  const pinnedId = companyGoalId(demoFlag() === 1);
+  const { goal: companyGoal, pinned: companyGoalPinned } = pickCompanyGoal(active, pinnedId);
 
   const milestones = all<any>(
     `SELECT m.*, g.name AS goal_name FROM goal_milestones m JOIN goals g ON g.id = m.goal_id
@@ -95,7 +98,16 @@ export default async function GoalsPage({
 
       {companyGoal && (
         <Card className="mb-16">
-          <CardHead title="Company goal" sub={companyGoal.name} right={<Badge tone={TONES[companyGoal.progress.status]}>{companyGoal.progress.status}</Badge>} />
+          <CardHead
+            title="Company goal"
+            sub={`${companyGoal.name} · ${companyGoalPinned ? "pinned by the owner" : "company-wide goal"}`}
+            right={
+              <div className="btn-row" style={{ gap: 6 }}>
+                {companyGoalPinned && <Badge tone="gold">Pinned</Badge>}
+                <Badge tone={TONES[companyGoal.progress.status]}>{companyGoal.progress.status}</Badge>
+              </div>
+            }
+          />
           <div className="card-body">
             <div style={{ display: "flex", gap: 20, alignItems: "center", flexWrap: "wrap" }}>
               <Ring percent={companyGoal.progress.percent} size={92} thickness={8} label={`${companyGoal.progress.percent.toFixed(0)}%`} color={companyGoal.progress.percent >= 100 ? "#22C55E" : "#C5A15B"} />
@@ -183,6 +195,7 @@ export default async function GoalsPage({
                       <div style={{ display: "flex", gap: 6, alignItems: "center", flexWrap: "wrap" }}>
                         <Badge tone={TONES[p.status]}>{p.status}</Badge>
                         <Badge tone={g.priority === "Critical" ? "red" : g.priority === "High" ? "amber" : "grey"}>{g.priority}</Badge>
+                        {companyGoal?.id === g.id && <Badge tone="gold">Company goal</Badge>}
                         <span className="small muted">{g.period} · {g.metric}</span>
                       </div>
                       <h2 style={{ fontSize: 15, marginTop: 8 }} className="truncate">{g.name}</h2>
@@ -201,6 +214,16 @@ export default async function GoalsPage({
                       )}
                     </div>
                   </div>
+
+                  {isOwner && (
+                    <div className="mt-8">
+                      {pinnedId === g.id ? (
+                        <InlineButton action={setCompanyGoal} payload={{ id: "" }} label="Unpin company goal" icon="target" variant="ghost" />
+                      ) : (
+                        <InlineButton action={setCompanyGoal} payload={{ id: g.id }} label="Set as company goal" icon="target" variant="ghost" />
+                      )}
+                    </div>
+                  )}
 
                   <div className="mt-16">
                     <div className="between" style={{ marginBottom: 6 }}>
@@ -267,6 +290,10 @@ export default async function GoalsPage({
             <Note>
               A goal is On Track when progress is within 8 percentage points of expected progress for elapsed time. It becomes At
               Risk when it falls behind, Achieved at 100%, and Missed after the end date without reaching the target.
+            </Note>
+            <Note>
+              The Company goal card shows the goal the owner pinned. If no goal is pinned, it shows the active company-wide Total
+              revenue goal with the largest target. Progress percent does not decide it.
             </Note>
             <Note tone="warn">
               Goals do not reset at the end of a month. Every goal stays in the history and compares target against actual

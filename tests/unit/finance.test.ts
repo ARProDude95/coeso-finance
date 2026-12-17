@@ -23,6 +23,7 @@ let allScenarios: any;
 let periodRange: any;
 let periodMatches: any;
 let runBilling: any;
+let pickCompanyGoal: any;
 let todayStr: any;
 let addDays: any;
 let addMonths: any;
@@ -44,6 +45,7 @@ before(async () => {
   } = await import("../../src/lib/analytics"));
   ({ projection, allScenarios } = await import("../../src/lib/forecast"));
   ({ runBilling } = await import("../../src/lib/billing"));
+  ({ pickCompanyGoal } = await import("../../src/lib/companyGoal"));
   ({ periodRange, periodMatches, todayStr, addDays, addMonths, monthStart, monthEnd, monthKey } = await import("../../src/lib/dates"));
   db();
 });
@@ -343,6 +345,47 @@ describe("subscription billing", () => {
     const muted = runBilling();
     assert.equal(muted.alerts, 0);
     assert.equal(Number((db().prepare("SELECT COUNT(*) AS c FROM notifications").get() as any).c), 0);
+  });
+});
+
+describe("company goal selection", () => {
+  const goal = (id: number, targetBase: number, percent: number, extra: Record<string, any> = {}) => ({
+    id,
+    metric: "Total revenue",
+    stream_id: null,
+    user_id: null,
+    team_id: null,
+    end_date: "2026-12-31",
+    progress: { targetBase, percent },
+    ...extra,
+  });
+
+  test("a small new goal with high progress does not take over from the big company goal", () => {
+    const big = goal(1, 900000, 12);
+    const small = goal(2, 1000, 300);
+    const picked = pickCompanyGoal([big, small], null);
+    assert.equal(picked.goal.id, 1);
+    assert.equal(picked.pinned, false);
+  });
+
+  test("stream, salesperson and team goals are never picked as the company goal", () => {
+    const big = goal(1, 50000, 10);
+    const stream = goal(2, 500000, 90, { metric: "Revenue stream", stream_id: 3 });
+    const person = goal(3, 400000, 95, { metric: "Salesperson", user_id: 4 });
+    const picked = pickCompanyGoal([stream, person, big], null);
+    assert.equal(picked.goal.id, 1);
+    assert.equal(picked.pinned, false);
+  });
+
+  test("a goal pinned by the owner wins, and an unknown pin falls back", () => {
+    const big = goal(1, 900000, 12);
+    const other = goal(2, 5000, 30);
+    const pinned = pickCompanyGoal([big, other], 2);
+    assert.equal(pinned.goal.id, 2);
+    assert.equal(pinned.pinned, true);
+    const fallback = pickCompanyGoal([big, other], 999);
+    assert.equal(fallback.goal.id, 1);
+    assert.equal(fallback.pinned, false);
   });
 });
 

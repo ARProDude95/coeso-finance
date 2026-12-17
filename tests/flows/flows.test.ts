@@ -228,6 +228,21 @@ test("main user flows", async (t) => {
     await settle(page);
     await page.getByText("Flow Quarterly Goal").first().waitFor();
 
+    const newGoalCard = page
+      .locator(".card")
+      .filter({ hasText: "Flow Quarterly Goal" })
+      .filter({ has: page.getByRole("button", { name: "Set as company goal" }) })
+      .first();
+    const pinNav = page.waitForEvent("load", { timeout: 60_000 }).catch(() => null);
+    await newGoalCard.getByRole("button", { name: "Set as company goal" }).click();
+    await pinNav;
+    await settle(page);
+    const companyCard = page.locator(".card").filter({ has: page.getByText("Company goal", { exact: true }) }).first();
+    await companyCard.waitFor();
+    const companyText = await companyCard.innerText();
+    assert.match(companyText, /Flow Quarterly Goal/);
+    assert.match(companyText, /pinned by the owner/);
+
     const db = new DatabaseSync(path.join(dataDir, "coeso.db"));
     const saved = db
       .prepare("SELECT period, start_date, end_date FROM goals WHERE name = ? ORDER BY id DESC LIMIT 1")

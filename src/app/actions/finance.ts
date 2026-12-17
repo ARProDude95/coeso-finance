@@ -19,6 +19,7 @@ import { notify, notifyIfEnabled } from "@/lib/notify";
 import { COLLECTED, goalProgress, rateFor } from "@/lib/analytics";
 import { seedDemo, clearDemo } from "@/lib/seed";
 import { createRenewalTransaction, intervalMonths, notifyPastDueSubscriptions, runBilling } from "@/lib/billing";
+import { companyGoalId, companyGoalKey } from "@/lib/companyGoal";
 import { monthStart, todayStr, addMonths, periodRange, periodMatches, prettyDate } from "@/lib/dates";
 import { fmtMoney } from "@/lib/format";
 import type { ActionResult } from "@/components/ui";
@@ -489,8 +490,27 @@ export async function deleteGoal(fd: FormData): Promise<ActionResult> {
   const g = get<any>("SELECT name FROM goals WHERE id = ?", [id]);
   run("DELETE FROM goal_milestones WHERE goal_id = ?", [id]);
   run("DELETE FROM goals WHERE id = ?", [id]);
+  if (companyGoalId(demoFlag() === 1) === id) setSetting(companyGoalKey(demoFlag() === 1), "");
   logActivity(user, "Deleted", "goal", id, g?.name ?? "");
   return ok("Goal deleted.");
+}
+
+export async function setCompanyGoal(fd: FormData): Promise<ActionResult> {
+  const { user, error } = await guard("manage:settings");
+  if (!user) return fail(error ?? "Only the owner can choose the company goal.");
+  const key = companyGoalKey(demoFlag() === 1);
+  const raw = s(fd, "id");
+  if (!raw || raw === "0") {
+    setSetting(key, "");
+    logActivity(user, "Cleared", "company-goal", "", "Cleared the pinned company goal");
+    return ok("The company goal now follows the company-wide goal automatically.");
+  }
+  const id = Number(raw);
+  const g = get<any>("SELECT id, name, demo FROM goals WHERE id = ?", [id]);
+  if (!g || Number(g.demo) !== demoFlag()) return fail("That goal was not found.");
+  setSetting(key, String(id));
+  logActivity(user, "Pinned", "company-goal", id, `${g.name} is now the company goal`);
+  return ok("Company goal updated.");
 }
 
 // ------------------------------------------------------------------ expenses
