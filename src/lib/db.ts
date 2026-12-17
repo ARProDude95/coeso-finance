@@ -3,7 +3,8 @@ import fs from "node:fs";
 import path from "node:path";
 import crypto from "node:crypto";
 
-const DATA_DIR = process.env.COESO_DATA_DIR || path.join(process.cwd(), "data");
+const DATA_DIR =
+  process.env.COESO_DATA_DIR || (process.env.VERCEL ? "/tmp/coeso" : path.join(process.cwd(), "data"));
 
 declare global {
   // eslint-disable-next-line no-var
