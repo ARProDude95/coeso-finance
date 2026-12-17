@@ -15,6 +15,8 @@ export type SessionUser = {
 };
 
 function secret(): string {
+  // A fixed env secret keeps sessions valid when the database file is replaced.
+  if (process.env.COESO_AUTH_SECRET) return process.env.COESO_AUTH_SECRET;
   let s = setting("auth_secret", "");
   if (!s) {
     s = crypto.randomBytes(32).toString("hex");
@@ -80,4 +82,51 @@ export async function setSessionCookie(userId: number) {
 export async function clearSessionCookie() {
   const store = await cookies();
   store.delete(SESSION_COOKIE);
+}
+
+// Simple sign-in attempt limit per email: 5 failures in 15 minutes locks for 15 minutes.
+type LoginAttempt = { count: number; first: number; until?: number };
+
+declare global {
+  // eslint-disable-next-line no-var
+  var __coesoLoginAttempts: Map<string, LoginAttempt> | undefined;
+}
+
+const LOGIN_WINDOW_MS = 15 * 60 * 1000;
+const LOGIN_MAX_FAILURES = 5;
+
+function loginAttempts(): Map<string, LoginAttempt> {
+  if (!global.__coesoLoginAttempts) global.__coesoLoginAttempts = new Map();
+  return global.__coesoLoginAttempts;
+}
+
+export function loginBlockedMinutes(email: string): number {
+  const map = loginAttempts();
+  const now = Date.now();
+  const a = map.get(email);
+  if (!a) return 0;
+  if (a.until) {
+    if (a.until > now) return Math.ceil((a.until - now) / 60000);
+    map.delete(email);
+    return 0;
+  }
+  if (now - a.first > LOGIN_WINDOW_MS) map.delete(email);
+  return 0;
+}
+
+export function recordLoginFailure(email: string) {
+  const map = loginAttempts();
+  const now = Date.now();
+  let a = map.get(email);
+  if (!a || now - a.first > LOGIN_WINDOW_MS) a = { count: 0, first: now };
+  a.count += 1;
+  if (a.count >= LOGIN_MAX_FAILURES) a.until = now + LOGIN_WINDOW_MS;
+  map.set(email, a);
+  if (map.size > 5000) {
+    for (const [k, v] of map) if (now - v.first > LOGIN_WINDOW_MS) map.delete(k);
+  }
+}
+
+export function clearLoginFailures(email: string) {
+  loginAttempts().delete(email);
 }

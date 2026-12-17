@@ -339,5 +339,38 @@ test("main user flows", async (t) => {
     await page.getByText("Flow Part Payment Deal").first().waitFor({ timeout: 30_000 });
   });
 
+  await t.test("deleting all demo data clears demo records and keeps live records", async () => {
+    await go(page, base, "/settings");
+    const backupRes = await page.request.get(`${base}/api/backup`);
+    assert.equal(backupRes.status(), 200);
+    const backup = await backupRes.json();
+    assert.ok(Array.isArray(backup.tables?.settings) && backup.tables.goals.length > 0, "backup should include live goals");
+    assert.equal(backup.tables.settings.find((r: any) => r.key === "auth_secret"), undefined, "backup must not include auth_secret");
+
+    await page.getByRole("button", { name: "Delete all demo data" }).click();
+    const dlg = page.locator("dialog[open]");
+    await dlg.waitFor();
+    const nav = page.waitForEvent("load", { timeout: 60_000 }).catch(() => null);
+    await dlg.getByRole("button", { name: "Delete demo data" }).click();
+    await nav;
+    await settle(page);
+    assert.ok(
+      await poll(async () => /Live workspace/.test(await page.locator("body").innerText())),
+      "settings did not show Live workspace after deleting demo data"
+    );
+    const db = new DatabaseSync(path.join(dataDir, "coeso.db"));
+    const demoTransactions = db.prepare("SELECT COUNT(*) AS c FROM transactions WHERE demo = 1").get() as any;
+    const demoPayments = db
+      .prepare("SELECT COUNT(*) AS c FROM payments p JOIN transactions t ON t.id = p.transaction_id WHERE t.demo = 1")
+      .get() as any;
+    const demoClients = db.prepare("SELECT COUNT(*) AS c FROM clients WHERE demo = 1").get() as any;
+    const liveGoals = db.prepare("SELECT COUNT(*) AS c FROM goals WHERE demo = 0").get() as any;
+    db.close();
+    assert.equal(Number(demoTransactions.c), 0, "demo transactions should be removed");
+    assert.equal(Number(demoPayments.c), 0, "payments of demo transactions should be removed");
+    assert.equal(Number(demoClients.c), 0, "demo clients should be removed");
+    assert.ok(Number(liveGoals.c) > 0, "live goals must stay");
+  });
+
   await context.close();
 });

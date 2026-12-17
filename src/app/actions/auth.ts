@@ -1,7 +1,7 @@
 "use server";
 
 import { get, run, hashPassword, verifyPassword, setSetting, transaction, nowIso } from "@/lib/db";
-import { setSessionCookie, clearSessionCookie, getSession } from "@/lib/auth";
+import { setSessionCookie, clearSessionCookie, getSession, loginBlockedMinutes, recordLoginFailure, clearLoginFailures } from "@/lib/auth";
 import { seedDemo } from "@/lib/seed";
 import { todayStr, monthStart, monthEnd } from "@/lib/dates";
 import type { ActionResult } from "@/components/ui";
@@ -58,10 +58,19 @@ export async function setupOwner(formData: FormData): Promise<ActionResult> {
 export async function login(formData: FormData): Promise<ActionResult> {
   const email = String(formData.get("email") || "").trim().toLowerCase();
   const password = String(formData.get("password") || "");
+  const wait = loginBlockedMinutes(email);
+  if (wait > 0) return { ok: false, error: `Too many failed sign-in tries. Wait ${wait} minute${wait === 1 ? "" : "s"} and try again.` };
   const user = get<any>("SELECT id, password_hash, status FROM users WHERE email = ?", [email]);
-  if (!user) return { ok: false, error: "Email or password is not correct." };
+  if (!user) {
+    recordLoginFailure(email);
+    return { ok: false, error: "Email or password is not correct." };
+  }
   if (user.status !== "Active") return { ok: false, error: "This account is not active. Ask the owner for access." };
-  if (!verifyPassword(password, user.password_hash)) return { ok: false, error: "Email or password is not correct." };
+  if (!verifyPassword(password, user.password_hash)) {
+    recordLoginFailure(email);
+    return { ok: false, error: "Email or password is not correct." };
+  }
+  clearLoginFailures(email);
   await setSessionCookie(user.id);
   return { ok: true };
 }

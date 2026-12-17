@@ -23,12 +23,12 @@ export default async function ForecastingPage() {
   const canEdit = can(user!.role, "manage:settings");
 
   const tableRows = [
-    { label: "Projected current month revenue", values: scenarios.map((s) => s.currentMonthRevenue), actual: expected.mtdRevenue },
+    { label: "Current month projection (same in all scenarios)", values: scenarios.map((s) => s.currentMonthRevenue), actual: expected.mtdRevenue },
     { label: "Projected next 3 months", values: scenarios.map((s) => s.next3) },
     { label: "Projected next 6 months", values: scenarios.map((s) => s.next6) },
-    { label: "Projected annual revenue", values: scenarios.map((s) => s.yearProjection), actual: expected.yearActual },
-    { label: "Projected expenses (year)", values: scenarios.map((s) => s.yearExpenseProjection), actual: expected.yearExpenseActual },
-    { label: "Projected net profit (year)", values: scenarios.map((s) => s.yearProfit) },
+    { label: "Projected next 12 months revenue", values: scenarios.map((s) => s.yearProjection), actual: expected.yearActual },
+    { label: "Projected next 12 months expenses", values: scenarios.map((s) => s.yearExpenseProjection), actual: expected.yearExpenseActual },
+    { label: "Projected next 12 months net profit", values: scenarios.map((s) => s.yearProfit) },
   ];
 
   return (
@@ -174,7 +174,9 @@ export default async function ForecastingPage() {
             <Note>
               Conservative uses {scenarios[0].growth}% monthly growth on the 3 month revenue average, expected {scenarios[1].growth}%
               and optimistic {scenarios[2].growth}%. Expense projections use the recorded average with{" "}
-              {setting("forecast_expense_growth", "2")}% monthly growth.
+              {setting("forecast_expense_growth", "2")}% monthly growth. The current month figure uses money received so far plus
+              your run rate, so all three scenarios show the same value. All yearly figures cover the next 12 months, not the
+              calendar year.
             </Note>
             {!canEdit && <Note>Only owners and finance managers can change forecasting assumptions.</Note>}
           </div>

@@ -171,7 +171,7 @@ export default async function TeamPage() {
               <div key={r.value}>
                 <div className="between">
                   <Badge>{r.label}</Badge>
-                  <span className="small muted">{permissionsFor(r.value).length} permissions</span>
+                  <span className="small muted">{permissionsFor(r.value).length} permission{permissionsFor(r.value).length === 1 ? "" : "s"}</span>
                 </div>
                 <p className="small muted" style={{ marginTop: 4 }}>{r.blurb}</p>
               </div>

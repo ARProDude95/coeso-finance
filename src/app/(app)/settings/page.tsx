@@ -221,6 +221,14 @@ export default async function SettingsPage() {
                   </a>
                 </div>
               ))}
+              <div className="divider" />
+              <div className="list-row">
+                <Icon name="reports" size={14} className="muted" />
+                <span className="grow small">Full backup (JSON, live records)</span>
+                <a className="btn btn-sm btn-ghost" href="/api/backup">
+                  <Icon name="download" size={12} /> JSON
+                </a>
+              </div>
             </div>
           </Card>
         </div>

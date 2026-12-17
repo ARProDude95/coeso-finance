@@ -415,9 +415,10 @@ export function seedDemo() {
 }
 
 export function clearDemo() {
+  // payments has no demo column: remove payments that belong to demo transactions.
+  run("DELETE FROM payments WHERE transaction_id IN (SELECT id FROM transactions WHERE demo = 1)");
   const tables = [
     "commissions",
-    "payments",
     "transactions",
     "expenses",
     "subscriptions",
