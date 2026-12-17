@@ -22,6 +22,7 @@ let projection: any;
 let allScenarios: any;
 let periodRange: any;
 let periodMatches: any;
+let runBilling: any;
 let todayStr: any;
 let addDays: any;
 let addMonths: any;
@@ -42,6 +43,7 @@ before(async () => {
     rateFor,
   } = await import("../../src/lib/analytics"));
   ({ projection, allScenarios } = await import("../../src/lib/forecast"));
+  ({ runBilling } = await import("../../src/lib/billing"));
   ({ periodRange, periodMatches, todayStr, addDays, addMonths, monthStart, monthEnd, monthKey } = await import("../../src/lib/dates"));
   db();
 });
@@ -70,6 +72,7 @@ function resetData() {
   setSetting("forecast_growth_expected", "8");
   setSetting("forecast_growth_optimistic", "18");
   setSetting("forecast_expense_growth", "2");
+  setSetting("notify_payments", "1");
 }
 
 beforeEach(resetData);
@@ -135,8 +138,15 @@ function addExpense(amount: number, status: string, date = todayStr()) {
   );
 }
 
-function addSub(opts: { amount: number; interval: string; status?: string; cancelledAt?: string | null }) {
-  run(
+function addSub(opts: {
+  amount: number;
+  interval: string;
+  status?: string;
+  cancelledAt?: string | null;
+  renewalDate?: string;
+  paymentStatus?: string;
+}) {
+  const info = run(
     `INSERT INTO subscriptions (customer_name, amount, currency, rate_to_usd, base_amount, interval, start_date,
       renewal_date, status, cancelled_at, payment_status, demo, created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`,
     [
@@ -147,14 +157,15 @@ function addSub(opts: { amount: number; interval: string; status?: string; cance
       opts.amount,
       opts.interval,
       todayStr(),
-      addMonths(todayStr(), 1),
+      opts.renewalDate ?? addMonths(todayStr(), 1),
       opts.status ?? "Active",
       opts.cancelledAt ?? null,
-      "Paid",
+      opts.paymentStatus ?? "Paid",
       0,
       new Date().toISOString(),
     ]
   );
+  return Number(info.lastInsertRowid);
 }
 
 function addGoal(opts: {
@@ -254,6 +265,84 @@ describe("subscription MRR", () => {
     assert.ok(Math.abs(stats.mrr - 300) < 1e-9);
     assert.ok(Math.abs(stats.arr - 3600) < 1e-9);
     assert.ok(Math.abs(stats.arpu - 100) < 1e-9);
+  });
+});
+
+describe("subscription billing", () => {
+  test("a due renewal creates one pending revenue transaction and advances the renewal date", () => {
+    const id = addSub({ amount: 100, interval: "monthly", renewalDate: todayStr() });
+    const res = runBilling();
+    assert.equal(res.billed, 1);
+    assert.equal(res.subscriptions, 1);
+
+    const tx = db().prepare("SELECT * FROM transactions WHERE invoice_no = ?").get(`SUB-${id}-${todayStr()}`) as any;
+    assert.ok(tx, "renewal transaction should exist");
+    assert.equal(tx.status, "Pending");
+    assert.equal(Number(tx.amount), 100);
+    assert.equal(tx.tx_date, todayStr());
+    assert.equal(tx.recurrence, "Recurring");
+    assert.equal(tx.method, "Subscription");
+    assert.match(tx.code, /^CTX-\d{5}$/);
+
+    const sub = db().prepare("SELECT * FROM subscriptions WHERE id = ?").get(id) as any;
+    assert.equal(sub.renewal_date, addMonths(todayStr(), 1));
+    assert.equal(sub.payment_status, "Pending");
+    assert.ok(sub.last_billed_at);
+
+    const again = runBilling();
+    assert.equal(again.billed, 0);
+    const count = db().prepare("SELECT COUNT(*) AS c FROM transactions WHERE invoice_no = ?").get(`SUB-${id}-${todayStr()}`) as any;
+    assert.equal(Number(count.c), 1);
+  });
+
+  test("annual and quarterly renewals advance by their billing interval", () => {
+    const annualId = addSub({ amount: 1200, interval: "annual", renewalDate: todayStr() });
+    const qId = addSub({ amount: 300, interval: "quarterly", renewalDate: addDays(todayStr(), -1) });
+    const res = runBilling();
+    assert.equal(res.billed, 2);
+    const annual = db().prepare("SELECT renewal_date FROM subscriptions WHERE id = ?").get(annualId) as any;
+    assert.equal(annual.renewal_date, addMonths(todayStr(), 12));
+    const q = db().prepare("SELECT renewal_date FROM subscriptions WHERE id = ?").get(qId) as any;
+    assert.equal(q.renewal_date, addMonths(addDays(todayStr(), -1), 3));
+  });
+
+  test("future and cancelled subscriptions are not billed", () => {
+    addSub({ amount: 100, interval: "monthly", renewalDate: addDays(todayStr(), 5) });
+    addSub({ amount: 200, interval: "monthly", status: "Cancelled", cancelledAt: todayStr(), renewalDate: todayStr() });
+    const res = runBilling();
+    assert.equal(res.billed, 0);
+    const count = db().prepare("SELECT COUNT(*) AS c FROM transactions WHERE invoice_no LIKE 'SUB-%'").get() as any;
+    assert.equal(Number(count.c), 0);
+  });
+
+  test("past-due payments raise one alert per subscription each day and respect preferences", () => {
+    const id = addSub({
+      amount: 50,
+      interval: "monthly",
+      status: "Past Due",
+      paymentStatus: "Failed",
+      renewalDate: addDays(todayStr(), -3),
+    });
+    const first = runBilling();
+    assert.equal(first.alerts, 1);
+    const rows = db().prepare("SELECT * FROM notifications WHERE type = 'payment_overdue'").all() as any[];
+    assert.equal(rows.length, 1);
+    assert.equal(rows[0].title, "Subscription payment past due");
+    assert.equal(rows[0].level, "danger");
+    assert.match(rows[0].message, /has not paid/);
+    const marked = db().prepare("SELECT past_due_notified_at FROM subscriptions WHERE id = ?").get(id) as any;
+    assert.equal(marked.past_due_notified_at, todayStr());
+
+    const second = runBilling();
+    assert.equal(second.alerts, 0);
+    assert.equal(Number((db().prepare("SELECT COUNT(*) AS c FROM notifications WHERE type = 'payment_overdue'").get() as any).c), 1);
+
+    setSetting("notify_payments", "0");
+    run("DELETE FROM notifications");
+    run("UPDATE subscriptions SET past_due_notified_at = NULL WHERE id = ?", [id]);
+    const muted = runBilling();
+    assert.equal(muted.alerts, 0);
+    assert.equal(Number((db().prepare("SELECT COUNT(*) AS c FROM notifications").get() as any).c), 0);
   });
 });
 

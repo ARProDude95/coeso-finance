@@ -5,11 +5,12 @@ export function notify(type: string, title: string, message: string, level = "in
     "INSERT INTO notifications (type, title, message, level, demo, created_at) VALUES (?, ?, ?, ?, ?, ?)",
     [type, title, message, level, demoFlag(), nowIso()]
   );
+  return true;
 }
 
 export function notifyIfEnabled(prefKey: string, type: string, title: string, message: string, level = "info") {
-  if (setting(prefKey, "1") !== "1") return;
-  notify(type, title, message, level);
+  if (setting(prefKey, "1") !== "1") return false;
+  return notify(type, title, message, level);
 }
 
 export function unreadCount(): number {

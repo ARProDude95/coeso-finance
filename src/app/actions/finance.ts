@@ -16,8 +16,9 @@ import {
 import { getSession, type SessionUser } from "@/lib/auth";
 import { can, MILESTONES, type Permission } from "@/lib/types";
 import { notify, notifyIfEnabled } from "@/lib/notify";
-import { COLLECTED, goalProgress, rateFor, subscriptionStats } from "@/lib/analytics";
+import { COLLECTED, goalProgress, rateFor } from "@/lib/analytics";
 import { seedDemo, clearDemo } from "@/lib/seed";
+import { createRenewalTransaction, intervalMonths, notifyPastDueSubscriptions, runBilling } from "@/lib/billing";
 import { monthStart, todayStr, addMonths, periodRange, periodMatches, prettyDate } from "@/lib/dates";
 import { fmtMoney } from "@/lib/format";
 import type { ActionResult } from "@/components/ui";
@@ -761,8 +762,10 @@ export async function setSubscriptionStatus(fd: FormData): Promise<ActionResult>
   const sub = get<any>("SELECT customer_name FROM subscriptions WHERE id = ?", [id]);
   if (!sub) return fail("Subscription not found.");
   if (status === "Cancelled") {
-    run("UPDATE subscriptions SET status = 'Cancelled', cancelled_at = ? WHERE id = ?", [todayStr(), id]);
+    run("UPDATE subscriptions SET status = 'Cancelled', cancelled_at = ?, past_due_notified_at = NULL WHERE id = ?", [todayStr(), id]);
     notifyIfEnabled("notify_subscriptions", "subscription_cancelled", "Subscription cancelled", `${sub.customer_name} cancelled their subscription.`, "warn");
+  } else if (status === "Active") {
+    run("UPDATE subscriptions SET status = 'Active', payment_status = 'Paid', cancelled_at = NULL, past_due_notified_at = NULL WHERE id = ?", [id]);
   } else {
     run("UPDATE subscriptions SET status = ?, cancelled_at = NULL WHERE id = ?", [status, id]);
   }
@@ -774,12 +777,49 @@ export async function renewSubscription(fd: FormData): Promise<ActionResult> {
   const { user, error } = await guard("manage:subscriptions");
   if (!user) return fail(error!);
   const id = Number(fd.get("id"));
-  const sub = get<any>("SELECT * FROM subscriptions WHERE id = ?", [id]);
+  const sub = get<any>(
+    `SELECT s.*, p.name AS plan_name FROM subscriptions s LEFT JOIN subscription_plans p ON p.id = s.plan_id WHERE s.id = ?`,
+    [id]
+  );
   if (!sub) return fail("Subscription not found.");
-  const next = addMonths(sub.renewal_date || todayStr(), sub.interval === "annual" ? 12 : 1);
-  run("UPDATE subscriptions SET renewal_date = ?, status = 'Active', payment_status = 'Paid', cancelled_at = NULL WHERE id = ?", [next, id]);
-  logActivity(user, "Renewed", "subscription", id, `${sub.customer_name} renewed to ${next}`);
-  return ok("Subscription renewed.");
+  const due = sub.renewal_date || todayStr();
+  const next = addMonths(due, intervalMonths(sub.interval));
+  let txId: number | null = null;
+  transaction(() => {
+    txId = createRenewalTransaction(sub, due);
+    run(
+      "UPDATE subscriptions SET renewal_date = ?, status = 'Active', payment_status = 'Pending', cancelled_at = NULL, past_due_notified_at = NULL, last_billed_at = ? WHERE id = ?",
+      [next, nowIso(), id]
+    );
+    logActivity(
+      user,
+      "Renewed",
+      "subscription",
+      id,
+      `${sub.customer_name} renewed to ${next}${txId ? ` — pending transaction #${txId}` : ""}`
+    );
+  });
+  return ok(
+    txId
+      ? "Subscription renewed. A pending revenue transaction was created for the new period."
+      : "Subscription renewed. This period already has a renewal transaction."
+  );
+}
+
+export async function runSubscriptionBilling(): Promise<ActionResult> {
+  const { user, error } = await guard("manage:subscriptions");
+  if (!user) return fail(error!);
+  const res = runBilling();
+  logActivity(
+    user,
+    "Ran billing",
+    "subscription",
+    "billing",
+    `${res.billed} pending renewal transaction(s) for ${res.subscriptions} subscription(s), ${res.alerts} past-due alert(s)`
+  );
+  return ok(
+    `Billing finished: ${res.billed} pending renewal transaction${res.billed === 1 ? "" : "s"} created and ${res.alerts} past-due alert${res.alerts === 1 ? "" : "s"} sent.`
+  );
 }
 
 export async function deleteSubscription(fd: FormData): Promise<ActionResult> {
@@ -1052,10 +1092,7 @@ export async function deleteNotification(fd: FormData): Promise<ActionResult> {
 export async function generateAlerts(): Promise<ActionResult> {
   const { user, error } = await guard("manage:settings");
   if (!user) return fail(error!);
-  const subs = subscriptionStats();
-  if (subs.pastDue.length > 0) {
-    notify("payment_overdue", "Subscription payments failed", `${subs.pastDue.length} subscription payment(s) need attention.`, "danger");
-  }
+  notifyPastDueSubscriptions();
   const overdue = all<any>(
     "SELECT title, amount, currency FROM transactions WHERE demo = ? AND status = 'Overdue'",
     [demoFlag()]

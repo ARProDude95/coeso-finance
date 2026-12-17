@@ -13,6 +13,7 @@ import { Icon } from "@/components/icons";
 import {
   deleteSubscription,
   renewSubscription,
+  runSubscriptionBilling,
   savePlan,
   saveSubscription,
   setSubscriptionStatus,
@@ -130,6 +131,7 @@ export default async function SubscriptionsPage({
             <Drawer label="Plans" icon="settings" title="Membership plans" action={savePlan} submitLabel="Add plan">
               <PlanForm />
             </Drawer>
+            {canManage && <InlineButton action={runSubscriptionBilling} payload={{}} label="Run billing" icon="card" variant="primary" />}
             {canManage && (
               <Drawer label="New subscriber" title="Add subscriber" action={saveSubscription} submitLabel="Add subscriber">
                 <SubForm planList={planList} />
@@ -341,7 +343,9 @@ export default async function SubscriptionsPage({
       <div className="mt-16">
         <Note>
           MRR = monthly value of active subscriptions. Annual and quarterly plans are divided by 12 and 4. Cancelled
-          subscriptions keep their history but add nothing to MRR.
+          subscriptions keep their history but add nothing to MRR. Run billing creates a pending revenue transaction for
+          each active subscription whose renewal date has arrived, then moves the renewal date to the next period. Past-due
+          payments raise one alert per subscription each day.
         </Note>
       </div>
     </>

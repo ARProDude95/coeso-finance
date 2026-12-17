@@ -204,6 +204,8 @@ CREATE TABLE IF NOT EXISTS subscriptions (
   status TEXT NOT NULL DEFAULT 'Active',
   cancelled_at TEXT,
   payment_status TEXT NOT NULL DEFAULT 'Paid',
+  last_billed_at TEXT,
+  past_due_notified_at TEXT,
   notes TEXT,
   demo INTEGER NOT NULL DEFAULT 0,
   created_at TEXT NOT NULL
@@ -321,6 +323,11 @@ CREATE TABLE IF NOT EXISTS exchange_rates (
 
 function migrate(d: DatabaseSync) {
   d.exec(SCHEMA);
+  const subCols = d.prepare("PRAGMA table_info(subscriptions)").all() as { name: string }[];
+  const subColNames = new Set(subCols.map((c) => c.name));
+  if (!subColNames.has("last_billed_at")) d.exec("ALTER TABLE subscriptions ADD COLUMN last_billed_at TEXT");
+  if (!subColNames.has("past_due_notified_at"))
+    d.exec("ALTER TABLE subscriptions ADD COLUMN past_due_notified_at TEXT");
   const defaults: Record<string, string> = {
     onboarded: "0",
     company_name: "Coeso",

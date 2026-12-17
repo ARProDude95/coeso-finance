@@ -339,6 +339,37 @@ test("main user flows", async (t) => {
     await page.getByText("Flow Part Payment Deal").first().waitFor({ timeout: 30_000 });
   });
 
+  await t.test("renewing a subscription creates a pending transaction and billing raises past-due alerts", async () => {
+    await go(page, base, "/subscriptions");
+    const subRow = page
+      .locator("table.data tbody tr")
+      .filter({ has: page.getByRole("button", { name: "Renew", exact: true }) })
+      .first();
+    const customer = (await subRow.locator("td").first().innerText()).split("\n")[0].trim();
+    const nav = page.waitForEvent("load", { timeout: 60_000 }).catch(() => null);
+    await subRow.getByRole("button", { name: "Renew", exact: true }).click();
+    await nav;
+    await settle(page);
+    const db = new DatabaseSync(path.join(dataDir, "coeso.db"));
+    const tx = db
+      .prepare("SELECT * FROM transactions WHERE title LIKE ? AND status = 'Pending' ORDER BY id DESC LIMIT 1")
+      .get(`${customer} — %`) as any;
+    assert.ok(tx, "renewing should create a pending revenue transaction");
+    assert.match(tx.invoice_no, /^SUB-\d+-\d{4}-\d{2}-\d{2}$/);
+    assert.equal(tx.recurrence, "Recurring");
+    db.close();
+
+    await go(page, base, "/notifications");
+    const nav2 = page.waitForEvent("load", { timeout: 60_000 }).catch(() => null);
+    await page.getByRole("button", { name: "Refresh alerts" }).click();
+    await nav2;
+    await settle(page);
+    assert.ok(
+      await poll(async () => /Subscription payment past due/.test(await page.locator("body").innerText())),
+      "past-due subscription alert should appear"
+    );
+  });
+
   await t.test("deleting all demo data clears demo records and keeps live records", async () => {
     await go(page, base, "/settings");
     const backupRes = await page.request.get(`${base}/api/backup`);
