@@ -24,10 +24,10 @@ export default async function SettingsPage() {
   const user = await getSession();
   if (!user) redirect("/login");
   if (!can(user.role, "manage:settings")) redirect("/");
-  const base = setting("base_currency", "USD");
-  const demoOn = setting("demo_mode", "0") === "1";
-  const cats = all<any>("SELECT * FROM financial_categories ORDER BY kind, name");
-  const rates = all<any>("SELECT * FROM exchange_rates ORDER BY effective_date DESC, currency LIMIT 40");
+  const base = await setting("base_currency", "USD");
+  const demoOn = await setting("demo_mode", "0") === "1";
+  const cats = await all<any>("SELECT * FROM financial_categories ORDER BY kind, name");
+  const rates = await all<any>("SELECT * FROM exchange_rates ORDER BY effective_date DESC, currency LIMIT 40");
   const revenueCats = cats.filter((c) => c.kind === "revenue");
   const expenseCats = cats.filter((c) => c.kind === "expense");
 
@@ -47,11 +47,11 @@ export default async function SettingsPage() {
             <ActionForm action={saveSettings} submitLabel="Save company settings">
               <input type="hidden" name="__keys" value="company_name,company_tagline,company_email,company_website,company_address" />
               <div className="form-grid">
-                <TextField name="company_name" label="Company name" defaultValue={setting("company_name", "Coeso")} />
-                <TextField name="company_website" label="Website" defaultValue={setting("company_website", "coeso.com")} />
-                <TextField name="company_tagline" label="Tagline" defaultValue={setting("company_tagline", "Revenue Intelligence & Business Performance")} full />
-                <TextField name="company_email" label="Finance contact email" type="email" defaultValue={setting("company_email", "")} />
-                <TextField name="company_address" label="Registered address" defaultValue={setting("company_address", "")} />
+                <TextField name="company_name" label="Company name" defaultValue={await setting("company_name", "Coeso")} />
+                <TextField name="company_website" label="Website" defaultValue={await setting("company_website", "coeso.com")} />
+                <TextField name="company_tagline" label="Tagline" defaultValue={await setting("company_tagline", "Revenue Intelligence & Business Performance")} full />
+                <TextField name="company_email" label="Finance contact email" type="email" defaultValue={await setting("company_email", "")} />
+                <TextField name="company_address" label="Registered address" defaultValue={await setting("company_address", "")} />
               </div>
             </ActionForm>
           </div>
@@ -65,9 +65,9 @@ export default async function SettingsPage() {
                 <input type="hidden" name="__keys" value="base_currency,fiscal_year_start,expense_limit,goal_default_currency" />
                 <div className="form-grid">
                   <SelectField name="base_currency" label="Base reporting currency" defaultValue={base} options={CURRENCIES.map((c) => ({ value: c, label: c }))} />
-                  <SelectField name="goal_default_currency" label="Default goal currency" defaultValue={setting("goal_default_currency", base)} options={CURRENCIES.map((c) => ({ value: c, label: c }))} />
-                  <TextField name="fiscal_year_start" label="Financial year starts (MM-DD)" defaultValue={setting("fiscal_year_start", "01-01")} placeholder="04-01" />
-                  <TextField name="expense_limit" label="Expense alert limit (USD)" type="number" step="100" min="0" defaultValue={setting("expense_limit", "5000")} />
+                  <SelectField name="goal_default_currency" label="Default goal currency" defaultValue={await setting("goal_default_currency", base)} options={CURRENCIES.map((c) => ({ value: c, label: c }))} />
+                  <TextField name="fiscal_year_start" label="Financial year starts (MM-DD)" defaultValue={await setting("fiscal_year_start", "01-01")} placeholder="04-01" />
+                  <TextField name="expense_limit" label="Expense alert limit (USD)" type="number" step="100" min="0" defaultValue={await setting("expense_limit", "5000")} />
                 </div>
               </ActionForm>
               <div className="divider" />
@@ -84,9 +84,9 @@ export default async function SettingsPage() {
               <ActionForm action={saveSettings} submitLabel="Save commission settings">
                 <input type="hidden" name="__keys" value="commission_rate,commission_fixed,commission_enabled" />
                 <div className="form-grid">
-                  <TextField name="commission_rate" label="Default commission %" type="number" step="0.1" min="0" max="100" defaultValue={setting("commission_rate", "10")} />
-                  <TextField name="commission_fixed" label="Fixed amount per payment (USD)" type="number" step="0.01" min="0" defaultValue={setting("commission_fixed", "0")} />
-                  <SelectField name="commission_enabled" label="Automatic commission records" defaultValue={setting("commission_enabled", "1")} options={[{ value: "1", label: "On" }, { value: "0", label: "Off" }]} />
+                  <TextField name="commission_rate" label="Default commission %" type="number" step="0.1" min="0" max="100" defaultValue={await setting("commission_rate", "10")} />
+                  <TextField name="commission_fixed" label="Fixed amount per payment (USD)" type="number" step="0.01" min="0" defaultValue={await setting("commission_fixed", "0")} />
+                  <SelectField name="commission_enabled" label="Automatic commission records" defaultValue={await setting("commission_enabled", "1")} options={[{ value: "1", label: "On" }, { value: "0", label: "Off" }]} />
                 </div>
               </ActionForm>
               <div className="divider" />

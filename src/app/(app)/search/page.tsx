@@ -21,24 +21,24 @@ export default async function SearchPage({
   const like = `%${q.toLowerCase()}%`;
 
   const transactions = q
-    ? all<any>(
+    ? await all<any>(
         `SELECT t.*, s.name AS stream_name FROM transactions t LEFT JOIN revenue_streams s ON s.id = t.stream_id
          WHERE t.demo = ? AND (lower(t.title) LIKE ? OR lower(t.code) LIKE ? OR lower(COALESCE(t.client_name,'')) LIKE ? OR lower(COALESCE(t.invoice_no,'')) LIKE ?)
          ORDER BY t.tx_date DESC LIMIT 25`,
-        [demoFlag(), like, like, like, like]
+        [await demoFlag(), like, like, like, like]
       )
     : [];
   const clients = q
-    ? all<any>("SELECT * FROM clients WHERE demo = ? AND (lower(name) LIKE ? OR lower(COALESCE(company,'')) LIKE ? OR lower(COALESCE(email,'')) LIKE ?) LIMIT 15", [demoFlag(), like, like, like])
+    ? await all<any>("SELECT * FROM clients WHERE demo = ? AND (lower(name) LIKE ? OR lower(COALESCE(company,'')) LIKE ? OR lower(COALESCE(email,'')) LIKE ?) LIMIT 15", [await demoFlag(), like, like, like])
     : [];
   const deals = q
-    ? all<any>("SELECT d.*, c.name AS client_name FROM deals d LEFT JOIN clients c ON c.id = d.client_id WHERE d.demo = ? AND (lower(d.name) LIKE ? OR lower(COALESCE(c.name,'')) LIKE ?) LIMIT 15", [demoFlag(), like, like])
+    ? await all<any>("SELECT d.*, c.name AS client_name FROM deals d LEFT JOIN clients c ON c.id = d.client_id WHERE d.demo = ? AND (lower(d.name) LIKE ? OR lower(COALESCE(c.name,'')) LIKE ?) LIMIT 15", [await demoFlag(), like, like])
     : [];
   const subscriptions = q
-    ? all<any>("SELECT * FROM subscriptions WHERE demo = ? AND (lower(customer_name) LIKE ? OR lower(COALESCE(email,'')) LIKE ?) LIMIT 15", [demoFlag(), like, like])
+    ? await all<any>("SELECT * FROM subscriptions WHERE demo = ? AND (lower(customer_name) LIKE ? OR lower(COALESCE(email,'')) LIKE ?) LIMIT 15", [await demoFlag(), like, like])
     : [];
   const expenses = q
-    ? all<any>("SELECT * FROM expenses WHERE demo = ? AND (lower(description) LIKE ? OR lower(COALESCE(vendor,'')) LIKE ?) LIMIT 15", [demoFlag(), like, like])
+    ? await all<any>("SELECT * FROM expenses WHERE demo = ? AND (lower(description) LIKE ? OR lower(COALESCE(vendor,'')) LIKE ?) LIMIT 15", [await demoFlag(), like, like])
     : [];
 
   const total = transactions.length + clients.length + deals.length + subscriptions.length + expenses.length;

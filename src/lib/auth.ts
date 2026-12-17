@@ -14,32 +14,36 @@ export type SessionUser = {
   status: string;
 };
 
-function secret(): string {
+let secretCache: string | null = null;
+
+async function secret(): Promise<string> {
   // A fixed env secret keeps sessions valid when the database file is replaced.
   if (process.env.COESO_AUTH_SECRET) return process.env.COESO_AUTH_SECRET;
-  let s = setting("auth_secret", "");
+  if (secretCache) return secretCache;
+  let s = await setting("auth_secret", "");
   if (!s) {
     s = crypto.randomBytes(32).toString("hex");
-    setSetting("auth_secret", s);
+    await setSetting("auth_secret", s);
   }
+  secretCache = s;
   return s;
 }
 
-function sign(payload: string): string {
-  return crypto.createHmac("sha256", secret()).update(payload).digest("base64url");
+async function sign(payload: string): Promise<string> {
+  return crypto.createHmac("sha256", await secret()).update(payload).digest("base64url");
 }
 
-export function createToken(userId: number): string {
+export async function createToken(userId: number): Promise<string> {
   const payload = Buffer.from(
     JSON.stringify({ uid: userId, exp: Date.now() + 1000 * 60 * 60 * 24 * 14 })
   ).toString("base64url");
-  return `${payload}.${sign(payload)}`;
+  return `${payload}.${await sign(payload)}`;
 }
 
-function readToken(token: string): number | null {
+async function readToken(token: string): Promise<number | null> {
   const [payload, sig] = token.split(".");
   if (!payload || !sig) return null;
-  const expected = sign(payload);
+  const expected = await sign(payload);
   if (
     expected.length !== sig.length ||
     !crypto.timingSafeEqual(Buffer.from(expected), Buffer.from(sig))
@@ -58,9 +62,9 @@ export async function getSession(): Promise<SessionUser | null> {
   const store = await cookies();
   const token = store.get(SESSION_COOKIE)?.value;
   if (!token) return null;
-  const uid = readToken(token);
+  const uid = await readToken(token);
   if (!uid) return null;
-  const user = get<SessionUser>(
+  const user = await get<SessionUser>(
     "SELECT id, name, email, role, team_id, status FROM users WHERE id = ?",
     [uid]
   );
@@ -70,7 +74,7 @@ export async function getSession(): Promise<SessionUser | null> {
 
 export async function setSessionCookie(userId: number) {
   const store = await cookies();
-  store.set(SESSION_COOKIE, createToken(userId), {
+  store.set(SESSION_COOKIE, await createToken(userId), {
     httpOnly: true,
     sameSite: "lax",
     path: "/",

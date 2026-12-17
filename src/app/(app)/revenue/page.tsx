@@ -16,19 +16,19 @@ export default async function RevenuePage({
   searchParams: Promise<Record<string, string | string[] | undefined>>;
 }) {
   const sp = await searchParams;
-  const base = setting("base_currency", "USD");
+  const base = await setting("base_currency", "USD");
   const range = resolveRange((sp.range as RangeKey) || "this-month", sp.from as string | undefined, sp.to as string | undefined);
-  const current = collectedRevenue(range.start, range.end);
-  const previous = collectedRevenue(range.prevStart, range.prevEnd);
+  const current = await collectedRevenue(range.start, range.end);
+  const previous = await collectedRevenue(range.prevStart, range.prevEnd);
   const growth = previous.amount > 0 ? ((current.amount - previous.amount) / previous.amount) * 100 : current.amount > 0 ? 100 : 0;
-  const outstanding = outstandingTotal(range.start, range.end);
+  const outstanding = await outstandingTotal(range.start, range.end);
 
-  const statusRows = all<any>(
+  const statusRows = await all<any>(
     `SELECT t.status, COUNT(*) AS c, COALESCE(SUM(t.base_amount),0) AS gross,
       COALESCE(SUM(${COLLECTED}),0) AS collected,
       COALESCE(SUM(${OUTSTANDING}),0) AS open
      FROM transactions t WHERE t.demo = ? AND t.tx_date >= ? AND t.tx_date <= ? GROUP BY t.status`,
-    [demoFlag(), range.start, range.end]
+    [await demoFlag(), range.start, range.end]
   );
   const refunded = statusRows.find((r) => r.status === "Refunded");
   const statusData = statusRows.map((r) => ({
@@ -38,24 +38,24 @@ export default async function RevenuePage({
       r.status === "Paid" ? "#22C55E" : r.status === "Pending" ? "#FBBF24" : r.status === "Partially Paid" ? "#C5A15B" : r.status === "Overdue" ? "#F87171" : r.status === "Refunded" ? "#A78BFA" : "#64748B",
   }));
 
-  const streamsRows = streamBreakdown(range.start, range.end);
-  const series = dailySeries(range.start, range.end);
+  const streamsRows = await streamBreakdown(range.start, range.end);
+  const series = await dailySeries(range.start, range.end);
   const labelFmt = (k: string) => k.slice(5).replace("-", "/");
   const daily = series.length > 92 ? null : series;
 
-  const months = monthlySeries(12);
-  const monthGoal = get<any>(
+  const months = await monthlySeries(12);
+  const monthGoal = await get<any>(
     `SELECT * FROM goals WHERE demo = ? AND period = 'Monthly' AND metric = 'Total revenue'
       AND stream_id IS NULL AND user_id IS NULL AND team_id IS NULL
       AND start_date <= ? AND end_date >= ? ORDER BY id DESC LIMIT 1`,
-    [demoFlag(), range.end, range.end]
+    [await demoFlag(), range.end, range.end]
   );
 
-  const topClients = all<any>(
+  const topClients = await all<any>(
     `SELECT t.client_name, COALESCE(SUM(${COLLECTED}),0) AS amount, COUNT(*) AS count
      FROM transactions t WHERE t.demo = ? AND t.tx_date >= ? AND t.tx_date <= ? AND t.client_name IS NOT NULL
      GROUP BY t.client_name ORDER BY amount DESC LIMIT 6`,
-    [demoFlag(), range.start, range.end]
+    [await demoFlag(), range.start, range.end]
   );
   const totalClients = topClients.reduce((s, c) => s + Number(c.amount), 0);
 
@@ -120,8 +120,8 @@ export default async function RevenuePage({
           <CardHead title="Revenue against target" sub={monthGoal ? monthGoal.name : "No monthly goal set"} right={<a href="/goals" className="btn btn-sm btn-ghost">Manage goals</a>} />
           <div className="card-body">
             {monthGoal ? (
-              (() => {
-                const achieved = collectedRevenue(monthGoal.start_date, monthGoal.end_date).amount;
+              (async () => {
+                const achieved = (await collectedRevenue(monthGoal.start_date, monthGoal.end_date)).amount;
                 const pct = monthGoal.target_amount > 0 ? (achieved / monthGoal.target_amount) * 100 : 0;
                 return (
                   <div>

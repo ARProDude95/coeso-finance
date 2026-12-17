@@ -4,36 +4,36 @@ import { addMonths, monthStart, todayStr } from "./dates";
 
 export type Scenario = "Conservative" | "Expected" | "Optimistic";
 
-export function assumptions() {
+export async function assumptions() {
   return {
-    conservative: Number(setting("forecast_growth_conservative", "3") || 3),
-    expected: Number(setting("forecast_growth_expected", "8") || 8),
-    optimistic: Number(setting("forecast_growth_optimistic", "18") || 18),
-    expenseGrowth: Number(setting("forecast_expense_growth", "2") || 2),
+    conservative: Number((await setting("forecast_growth_conservative", "3")) || 3),
+    expected: Number((await setting("forecast_growth_expected", "8")) || 8),
+    optimistic: Number((await setting("forecast_growth_optimistic", "18")) || 18),
+    expenseGrowth: Number((await setting("forecast_expense_growth", "2")) || 2),
   };
 }
 
-function growthFor(scenario: Scenario, a: ReturnType<typeof assumptions>) {
+function growthFor(scenario: Scenario, a: Awaited<ReturnType<typeof assumptions>>) {
   if (scenario === "Conservative") return a.conservative;
   if (scenario === "Optimistic") return a.optimistic;
   return a.expected;
 }
 
-export function projection(scenario: Scenario) {
-  const a = assumptions();
+export async function projection(scenario: Scenario) {
+  const a = await assumptions();
   const growth = growthFor(scenario, a) / 100;
   const today = todayStr();
   const thisMonth = monthStart(today);
-  const months = monthlySeries(6);
+  const months = await monthlySeries(6);
   const last3 = months.slice(-3);
   const avgRevenue = last3.length ? last3.reduce((s, m) => s + m.revenue, 0) / last3.length : 0;
   const avgExpenses = last3.length ? last3.reduce((s, m) => s + m.expenses, 0) / last3.length : 0;
-  const mrr = subscriptionStats().mrr;
+  const mrr = (await subscriptionStats()).mrr;
   const baseline = Math.max(avgRevenue, mrr);
 
   // month to date
-  const mtdRevenue = collectedRevenue(thisMonth, today).amount;
-  const mtdExpenses = expensesTotal(thisMonth, today).paid;
+  const mtdRevenue = (await collectedRevenue(thisMonth, today)).amount;
+  const mtdExpenses = (await expensesTotal(thisMonth, today)).paid;
   const totalDays = new Date(Number(thisMonth.slice(0, 4)), Number(thisMonth.slice(5, 7)), 0).getDate();
   const elapsed = Math.min(totalDays, Math.max(1, new Date().getDate()));
   const runRateRevenue = (mtdRevenue / elapsed) * totalDays;
@@ -64,8 +64,8 @@ export function projection(scenario: Scenario) {
   const next6Exp = monthsAhead.slice(0, 6).reduce((s, m) => s + m.expenses, 0);
 
   const year = new Date().getFullYear();
-  const yearActual = collectedRevenue(`${year}-01-01`, today).amount;
-  const yearExpenseActual = expensesTotal(`${year}-01-01`, today).paid;
+  const yearActual = (await collectedRevenue(`${year}-01-01`, today)).amount;
+  const yearExpenseActual = (await expensesTotal(`${year}-01-01`, today)).paid;
   const yearProjection = monthsAhead.reduce((s, m) => s + m.revenue, 0);
   const yearExpenseProjection = monthsAhead.reduce((s, m) => s + m.expenses, 0);
 
@@ -94,6 +94,10 @@ export function projection(scenario: Scenario) {
   };
 }
 
-export function allScenarios() {
-  return (["Conservative", "Expected", "Optimistic"] as Scenario[]).map((s) => projection(s));
+export async function allScenarios() {
+  const out = [];
+  for (const s of ["Conservative", "Expected", "Optimistic"] as Scenario[]) {
+    out.push(await projection(s));
+  }
+  return out;
 }

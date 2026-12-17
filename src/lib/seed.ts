@@ -1,4 +1,4 @@
-import { db, run, get, nowIso, hashPassword } from "./db";
+import { run, get, all, nowIso, hashPassword } from "./db";
 import { rateFor } from "./analytics";
 import { addMonths, dayStr, monthStart, todayStr } from "./dates";
 
@@ -26,37 +26,42 @@ const COMPANIES = [
   "Quartz Media", "Verdant Foods", "Solace Travel",
 ];
 
-export function seedDemo() {
-  const count = get<any>("SELECT COUNT(*) AS c FROM transactions WHERE demo = 1");
+export async function seedDemo() {
+  const count = await get<any>("SELECT COUNT(*) AS c FROM transactions WHERE demo = 1");
   if (Number(count?.c ?? 0) > 0) return;
 
   const rand = rng(20260214);
   const now = nowIso();
   const today = todayStr();
+  const inrRate = await rateFor("INR");
 
   // ---- teams
-  const teamExists = get<any>("SELECT id FROM sales_teams WHERE name = ?", ["Growth Pod"]);
+  const teamExists = await get<any>("SELECT id FROM sales_teams WHERE name = ?", ["Growth Pod"]);
   const teamId =
     teamExists?.id ??
     Number(
-      run("INSERT INTO sales_teams (name, description, target_amount, demo, created_at) VALUES (?, ?, ?, 1, ?)", [
-        "Growth Pod",
-        "Outbound and partnership revenue team.",
-        120000,
-        now,
-      ]).lastInsertRowid
+      (
+        await run("INSERT INTO sales_teams (name, description, target_amount, demo, created_at) VALUES (?, ?, ?, 1, ?)", [
+          "Growth Pod",
+          "Outbound and partnership revenue team.",
+          120000,
+          now,
+        ])
+      ).lastInsertRowid
     );
 
-  const team2Exists = get<any>("SELECT id FROM sales_teams WHERE name = ?", ["Community Pod"]);
+  const team2Exists = await get<any>("SELECT id FROM sales_teams WHERE name = ?", ["Community Pod"]);
   const team2Id =
     team2Exists?.id ??
     Number(
-      run("INSERT INTO sales_teams (name, description, target_amount, demo, created_at) VALUES (?, ?, ?, 1, ?)", [
-        "Community Pod",
-        "Membership sales and creator partnerships.",
-        90000,
-        now,
-      ]).lastInsertRowid
+      (
+        await run("INSERT INTO sales_teams (name, description, target_amount, demo, created_at) VALUES (?, ?, ?, 1, ?)", [
+          "Community Pod",
+          "Membership sales and creator partnerships.",
+          90000,
+          now,
+        ])
+      ).lastInsertRowid
     );
 
   // ---- salespeople
@@ -68,55 +73,58 @@ export function seedDemo() {
   ];
   const peopleIds: number[] = [];
   for (const p of people) {
-    const existing = get<any>("SELECT id FROM users WHERE email = ?", [p.email]);
+    const existing = await get<any>("SELECT id FROM users WHERE email = ?", [p.email]);
     if (existing) {
       peopleIds.push(existing.id);
       continue;
     }
     const id = Number(
-      run(
-        `INSERT INTO users (name, email, password_hash, role, team_id, commission_rate, commission_fixed, target_amount, join_date, status, demo, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, 0, ?, ?, 'Active', 1, ?)`,
-        [p.name, p.email, hashPassword("Demo1234!"), p.role, p.team, p.rate, p.target, addMonths(today, -14), now]
+      (
+        await run(
+          `INSERT INTO users (name, email, password_hash, role, team_id, commission_rate, commission_fixed, target_amount, join_date, status, demo, created_at)
+           VALUES (?, ?, ?, ?, ?, ?, 0, ?, ?, 'Active', 1, ?)`,
+          [p.name, p.email, hashPassword("Demo1234!"), p.role, p.team, p.rate, p.target, addMonths(today, -14), now]
+        )
       ).lastInsertRowid
     );
     peopleIds.push(id);
   }
-  const ownerId = get<any>("SELECT id FROM users WHERE demo = 0 AND role = 'OWNER' ORDER BY id LIMIT 1")?.id ?? null;
+  const ownerRow = await get<any>("SELECT id FROM users WHERE demo = 0 AND role = 'OWNER' ORDER BY id LIMIT 1");
+  const ownerId = ownerRow?.id ?? null;
 
   // ---- clients
   const clientIds: number[] = [];
   for (let i = 0; i < COMPANIES.length; i++) {
-    const existing = get<any>("SELECT id FROM clients WHERE name = ? AND demo = 1", [COMPANIES[i]]);
+    const existing = await get<any>("SELECT id FROM clients WHERE name = ? AND demo = 1", [COMPANIES[i]]);
     if (existing) {
       clientIds.push(existing.id);
       continue;
     }
     const person = `${FIRST[Math.floor(rand() * FIRST.length)]} ${LAST[Math.floor(rand() * LAST.length)]}`;
     const id = Number(
-      run(
-        `INSERT INTO clients (name, company, email, phone, category, source, salesperson_id, notes, demo, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?)`,
-        [
-          COMPANIES[i],
-          COMPANIES[i],
-          `hello@${COMPANIES[i].toLowerCase().replace(/[^a-z]+/g, "")}.com`,
-          `+1 415 55${String(100 + i)}`,
-          ["Membership", "Agency", "Enterprise", "Small Business", "Creator", "Partner"][i % 6],
-          ["Referral", "Organic", "LinkedIn", "Instagram", "Event", "Outbound", "Affiliate", "Paid Ads"][i % 8],
-          peopleIds[i % peopleIds.length],
-          `Primary contact: ${person}`,
-          addMonths(today, -12 + (i % 10)),
-        ]
+      (
+        await run(
+          `INSERT INTO clients (name, company, email, phone, category, source, salesperson_id, notes, demo, created_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?)`,
+          [
+            COMPANIES[i],
+            COMPANIES[i],
+            `hello@${COMPANIES[i].toLowerCase().replace(/[^a-z]+/g, "")}.com`,
+            `+1 415 55${String(100 + i)}`,
+            ["Membership", "Agency", "Enterprise", "Small Business", "Creator", "Partner"][i % 6],
+            ["Referral", "Organic", "LinkedIn", "Instagram", "Event", "Outbound", "Affiliate", "Paid Ads"][i % 8],
+            peopleIds[i % peopleIds.length],
+            `Primary contact: ${person}`,
+            addMonths(today, -12 + (i % 10)),
+          ]
+        )
       ).lastInsertRowid
     );
     clientIds.push(id);
   }
 
-  const streams = db().prepare("SELECT id, name FROM revenue_streams WHERE archived = 0").all() as any[];
-  const categories = db()
-    .prepare("SELECT id, name FROM financial_categories WHERE kind = 'revenue'")
-    .all() as any[];
+  const streams = await all<any>("SELECT id, name FROM revenue_streams WHERE archived = 0");
+  const categories = await all<any>("SELECT id, name FROM financial_categories WHERE kind = 'revenue'");
 
   const streamWeight: Record<string, number> = {
     "Coeso Plus Memberships": 30,
@@ -147,19 +155,13 @@ export function seedDemo() {
 
   const methods = ["Bank Transfer", "Credit Card", "UPI", "Stripe", "Wire", "PayPal"];
   const monthsBack = 14;
-  const insertTx = db().prepare(
-    `INSERT INTO transactions (code, title, amount, currency, rate_to_usd, base_amount, category_id, stream_id, client_id, client_name,
+  const insertTxSql = `INSERT INTO transactions (code, title, amount, currency, rate_to_usd, base_amount, category_id, stream_id, client_id, client_name,
       salesperson_id, tx_date, payment_date, method, status, recurrence, invoice_no, notes, demo, created_by, created_at, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?)`
-  );
-  const insertPayment = db().prepare(
-    `INSERT INTO payments (transaction_id, amount, currency, rate_to_usd, base_amount, paid_at, method, reference, notes, created_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
-  );
-  const insertCommission = db().prepare(
-    `INSERT INTO commissions (user_id, transaction_id, amount, rate, fixed, status, earned_on, demo, created_at)
-     VALUES (?, ?, ?, ?, 0, ?, ?, 1, ?)`
-  );
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?)`;
+  const insertPaymentSql = `INSERT INTO payments (transaction_id, amount, currency, rate_to_usd, base_amount, paid_at, method, reference, notes, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`;
+  const insertCommissionSql = `INSERT INTO commissions (user_id, transaction_id, amount, rate, fixed, status, earned_on, demo, created_at)
+     VALUES (?, ?, ?, ?, 0, ?, ?, 1, ?)`;
 
   let invoiceSeq = 1040;
   for (let m = monthsBack - 1; m >= 0; m--) {
@@ -175,7 +177,7 @@ export function seedDemo() {
       if (txDate > today) continue;
       const isINR = rand() < 0.16;
       const currency = isINR ? "INR" : "USD";
-      const rate = rateFor(currency);
+      const rate = isINR ? inrRate : 1;
       const amountUsd = 90 + Math.pow(rand(), 1.7) * 4200 * growth;
       const amount = Math.round(isINR ? (amountUsd / rate) / 100 * 100 : amountUsd);
       const baseAmount = amount * rate;
@@ -187,7 +189,7 @@ export function seedDemo() {
       const salespersonId = peopleIds[Math.floor(rand() * peopleIds.length)];
       const category = categories[Math.floor(rand() * categories.length)];
       invoiceSeq += 1;
-      const res = insertTx.run(
+      const res = await run(insertTxSql, [
         "TMP",
         title,
         amount,
@@ -208,40 +210,38 @@ export function seedDemo() {
         rand() < 0.2 ? "Recorded from the demo workspace." : null,
         ownerId,
         now,
-        now
-      );
+        now,
+      ]);
       const txId = Number(res.lastInsertRowid);
-      db().prepare("UPDATE transactions SET code = ? WHERE id = ?").run(`CTX-${String(txId).padStart(5, "0")}`, txId);
+      await run("UPDATE transactions SET code = ? WHERE id = ?", [`CTX-${String(txId).padStart(5, "0")}`, txId]);
 
       if (status === "Paid") {
-        insertPayment.run(txId, amount, currency, rate, baseAmount, txDate, "Bank Transfer", `PAY-${txId}`, null, now);
+        await run(insertPaymentSql, [txId, amount, currency, rate, baseAmount, txDate, "Bank Transfer", `PAY-${txId}`, null, now]);
       } else if (status === "Partially Paid") {
         const partial = Math.round(amount * (0.35 + rand() * 0.35));
-        insertPayment.run(txId, partial, currency, rate, partial * rate, txDate, "Bank Transfer", `PAY-${txId}`, "Part payment", now);
+        await run(insertPaymentSql, [txId, partial, currency, rate, partial * rate, txDate, "Bank Transfer", `PAY-${txId}`, "Part payment", now]);
       }
       if ((status === "Paid" || status === "Partially Paid") && salespersonId) {
         const person = people[peopleIds.indexOf(salespersonId)];
         const commission = (baseAmount * (person?.rate ?? 10)) / 100;
-        insertCommission.run(
+        await run(insertCommissionSql, [
           salespersonId,
           txId,
           commission,
           person?.rate ?? 10,
           rand() < 0.62 ? "Paid" : "Pending",
           txDate,
-          now
-        );
+          now,
+        ]);
       }
     }
   }
 
   // ---- expenses
-  const expCats = db().prepare("SELECT id FROM financial_categories WHERE kind = 'expense'").all() as any[];
+  const expCats = await all<any>("SELECT id FROM financial_categories WHERE kind = 'expense'");
   const vendors = ["Notion", "Figma", "Google Ads", "Meta Ads", "AWS", "Stripe", "Slack", "Vercel", "Contractor pool", "Luma Events"];
-  const insertExp = db().prepare(
-    `INSERT INTO expenses (description, amount, currency, rate_to_usd, base_amount, category_id, date, status, method, recurrence, vendor, invoice_ref, notes, demo, created_by, created_at)
-     VALUES (?, ?, 'USD', 1, ?, ?, ?, ?, ?, ?, ?, ?, NULL, 1, ?, ?)`
-  );
+  const insertExpSql = `INSERT INTO expenses (description, amount, currency, rate_to_usd, base_amount, category_id, date, status, method, recurrence, vendor, invoice_ref, notes, demo, created_by, created_at)
+     VALUES (?, ?, 'USD', 1, ?, ?, ?, ?, ?, ?, ?, ?, NULL, 1, ?, ?)`;
   for (let m = monthsBack - 1; m >= 0; m--) {
     const base = monthStart(addMonths(today, -m));
     const count = 7 + Math.floor(rand() * 5);
@@ -251,7 +251,7 @@ export function seedDemo() {
       if (date > today) continue;
       const amount = 120 + Math.round(rand() * 2400);
       const status = rand() < 0.9 ? "Paid" : rand() < 0.7 ? "Pending" : "Overdue";
-      insertExp.run(
+      await run(insertExpSql, [
         `${vendors[i % vendors.length]} — ${["monthly plan", "campaign spend", "contractor invoice", "infrastructure", "team tooling"][i % 5]}`,
         amount,
         amount,
@@ -263,17 +263,15 @@ export function seedDemo() {
         vendors[i % vendors.length],
         `EXP-${m}${i}-${1000 + i}`,
         ownerId,
-        now
-      );
+        now,
+      ]);
     }
   }
 
   // ---- subscriptions
-  const plans = db().prepare("SELECT id, name, amount, interval FROM subscription_plans WHERE demo = 0").all() as any[];
-  const insertSub = db().prepare(
-    `INSERT INTO subscriptions (customer_name, email, plan_id, amount, currency, rate_to_usd, base_amount, interval, start_date, renewal_date, status, cancelled_at, payment_status, notes, demo, created_at)
-     VALUES (?, ?, ?, ?, 'USD', 1, ?, ?, ?, ?, ?, ?, ?, NULL, 1, ?)`
-  );
+  const plans = await all<any>("SELECT id, name, amount, interval FROM subscription_plans WHERE demo = 0");
+  const insertSubSql = `INSERT INTO subscriptions (customer_name, email, plan_id, amount, currency, rate_to_usd, base_amount, interval, start_date, renewal_date, status, cancelled_at, payment_status, notes, demo, created_at)
+     VALUES (?, ?, ?, ?, 'USD', 1, ?, ?, ?, ?, ?, ?, ?, NULL, 1, ?)`;
   for (let i = 0; i < 148; i++) {
     const plan = plans[i % plans.length];
     if (!plan) break;
@@ -283,7 +281,7 @@ export function seedDemo() {
     const roll = rand();
     const status = roll < 0.79 ? "Active" : roll < 0.92 ? "Cancelled" : "Past Due";
     const person = `${FIRST[Math.floor(rand() * FIRST.length)]} ${LAST[Math.floor(rand() * LAST.length)]}`;
-    insertSub.run(
+    await run(insertSubSql, [
       person,
       `${person.toLowerCase().replace(/\s+/g, ".")}@example.com`,
       plan.id,
@@ -295,22 +293,20 @@ export function seedDemo() {
       status,
       status === "Cancelled" ? addMonths(start, 2 + Math.floor(rand() * 6)) : null,
       status === "Past Due" ? "Failed" : "Paid",
-      now
-    );
+      now,
+    ]);
   }
 
   // ---- deals
   const dealStatuses = ["Lead", "Contacted", "Negotiation", "Proposal Sent", "Won", "Lost"];
-  const insertDeal = db().prepare(
-    `INSERT INTO deals (name, client_id, value, currency, rate_to_usd, base_amount, stream_id, expected_close, salesperson_id, status, notes, demo, created_at)
-     VALUES (?, ?, ?, 'USD', 1, ?, ?, ?, ?, ?, NULL, 1, ?)`
-  );
+  const insertDealSql = `INSERT INTO deals (name, client_id, value, currency, rate_to_usd, base_amount, stream_id, expected_close, salesperson_id, status, notes, demo, created_at)
+     VALUES (?, ?, ?, 'USD', 1, ?, ?, ?, ?, ?, NULL, 1, ?)`;
   for (let i = 0; i < 34; i++) {
     const clientId = clientIds[i % clientIds.length];
     const value = Math.round(800 + rand() * 22000);
     const status = dealStatuses[Math.floor(rand() * dealStatuses.length)];
     const close = addMonths(today, Math.floor(rand() * 3) - 1);
-    insertDeal.run(
+    await run(insertDealSql, [
       `${COMPANIES[i % COMPANIES.length]} — ${["retainer", "campaign", "sponsorship", "partnership", "membership bundle"][i % 5]}`,
       clientId,
       value,
@@ -319,19 +315,17 @@ export function seedDemo() {
       close,
       peopleIds[i % peopleIds.length],
       status,
-      now
-    );
+      now,
+    ]);
   }
 
   // ---- goals
-  const insertGoal = db().prepare(
-    `INSERT INTO goals (name, metric, period, stream_id, user_id, team_id, target_amount, currency, start_date, end_date, priority, status, description, demo, created_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, 'USD', ?, ?, ?, 'Not Started', ?, 1, ?)`
-  );
+  const insertGoalSql = `INSERT INTO goals (name, metric, period, stream_id, user_id, team_id, target_amount, currency, start_date, end_date, priority, status, description, demo, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, 'USD', ?, ?, ?, 'Not Started', ?, 1, ?)`;
   for (let m = 2; m >= 0; m--) {
     const start = monthStart(addMonths(today, -m));
     const end = dayStr(new Date(new Date(monthStart(addMonths(today, -m + 1)) + "T00:00:00").getTime() - 86400000));
-    insertGoal.run(
+    await run(insertGoalSql, [
       `Monthly revenue target — ${start.slice(0, 7)}`,
       "Total revenue",
       "Monthly",
@@ -343,9 +337,9 @@ export function seedDemo() {
       end,
       "High",
       `Company-wide monthly revenue target for ${start.slice(0, 7)}.`,
-      now
-    );
-    insertGoal.run(
+      now,
+    ]);
+    await run(insertGoalSql, [
       `Coeso Plus target — ${start.slice(0, 7)}`,
       "Revenue stream",
       "Monthly",
@@ -357,10 +351,10 @@ export function seedDemo() {
       end,
       "Critical",
       "Membership growth target for the month.",
-      now
-    );
+      now,
+    ]);
   }
-  insertGoal.run(
+  await run(insertGoalSql, [
     "Annual revenue plan",
     "Total revenue",
     "Annual",
@@ -372,10 +366,10 @@ export function seedDemo() {
     `${new Date().getFullYear()}-12-31`,
     "High",
     "Company-wide annual revenue plan.",
-    now
-  );
+    now,
+  ]);
   for (const [idx, uid] of peopleIds.entries()) {
-    insertGoal.run(
+    await run(insertGoalSql, [
       `${people[idx].name} — monthly quota`,
       "Salesperson",
       "Monthly",
@@ -387,8 +381,8 @@ export function seedDemo() {
       dayStr(new Date(new Date(monthStart(addMonths(today, 1)) + "T00:00:00").getTime() - 86400000)),
       "Medium",
       `Individual revenue quota for ${people[idx].name}.`,
-      now
-    );
+      now,
+    ]);
   }
 
   // ---- notifications
@@ -400,7 +394,7 @@ export function seedDemo() {
     ["deal_won", "Deal won", "A corporate partnership deal moved to Won.", "success"],
   ];
   for (const [type, title, msg, level] of notes) {
-    run("INSERT INTO notifications (type, title, message, level, demo, created_at) VALUES (?, ?, ?, ?, 1, ?)", [
+    await run("INSERT INTO notifications (type, title, message, level, demo, created_at) VALUES (?, ?, ?, ?, 1, ?)", [
       type,
       title,
       msg,
@@ -408,15 +402,15 @@ export function seedDemo() {
       now,
     ]);
   }
-  run(
+  await run(
     "INSERT INTO activity_logs (user_id, user_name, action, entity, entity_id, detail, demo, created_at) VALUES (?, ?, ?, ?, ?, ?, 1, ?)",
     [ownerId, "Demo Workspace", "Seeded", "demo", "", "Created the fictional demo workspace with 14 months of sample data.", now]
   );
 }
 
-export function clearDemo() {
+export async function clearDemo() {
   // payments has no demo column: remove payments that belong to demo transactions.
-  run("DELETE FROM payments WHERE transaction_id IN (SELECT id FROM transactions WHERE demo = 1)");
+  await run("DELETE FROM payments WHERE transaction_id IN (SELECT id FROM transactions WHERE demo = 1)");
   const tables = [
     "commissions",
     "transactions",
@@ -431,6 +425,6 @@ export function clearDemo() {
     "sales_teams",
   ];
   for (const t of tables) {
-    run(`DELETE FROM ${t} WHERE demo = 1`);
+    await run(`DELETE FROM ${t} WHERE demo = 1`);
   }
 }

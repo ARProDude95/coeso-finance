@@ -31,15 +31,15 @@ export default async function OverviewPage({
     sp.from as string | undefined,
     sp.to as string | undefined
   );
-  const base = setting("base_currency", "USD");
+  const base = await setting("base_currency", "USD");
   const currencyLabel = base;
 
   if (user?.role === "SALESPERSON") {
     return <SalespersonOverview userId={user.id} rangeKey={range.key} />;
   }
 
-  const d = dashboardData(range);
-  const subs = subscriptionStats();
+  const d = await dashboardData(range);
+  const subs = await subscriptionStats();
 
   const kpis = [
     { label: "Total revenue", value: fmtMoney(d.collected, base), icon: "revenue", delta: d.growth, foot: <span>vs previous period</span> },
@@ -49,11 +49,11 @@ export default async function OverviewPage({
     { label: "Outstanding", value: fmtMoney(d.outstanding, base), icon: "clock", foot: <span>{d.outstandingCount} open invoices</span> },
   ];
 
-  const monthRevenue = collectedRevenue(`${monthKey(todayStr())}-01`, todayStr()).amount;
+  const monthRevenue = (await collectedRevenue(`${monthKey(todayStr())}-01`, todayStr())).amount;
   const weekStart = new Date(Date.now() - 6 * 86400000).toISOString().slice(0, 10);
-  const weekRevenue = collectedRevenue(weekStart, todayStr()).amount;
-  const todayRevenue = collectedRevenue(todayStr(), todayStr()).amount;
-  const monthlyExpenses = expensesTotal(`${monthKey(todayStr())}-01`, todayStr()).paid;
+  const weekRevenue = (await collectedRevenue(weekStart, todayStr())).amount;
+  const todayRevenue = (await collectedRevenue(todayStr(), todayStr())).amount;
+  const monthlyExpenses = (await expensesTotal(`${monthKey(todayStr())}-01`, todayStr())).paid;
 
   const dayLabels = d.revenueSeries.map((p) => p.date.slice(5).replace("-", "/"));
   const chartLabels = range.days > 92 ? monthsShort(d.months) : dayLabels;
@@ -87,7 +87,7 @@ export default async function OverviewPage({
         actions={<RangeBar basePath="/" active={range.key} from={range.start} to={range.end} />}
       />
 
-      {setting("onboarding_hint", "1") === "1" && d.totalTransactions === 0 && (
+      {await setting("onboarding_hint", "1") === "1" && d.totalTransactions === 0 && (
         <Card className="mb-16">
           <div className="card-pad between wrap">
             <div>
@@ -341,21 +341,23 @@ export default async function OverviewPage({
 
 async function SalespersonOverview({ userId, rangeKey }: { userId: number; rangeKey: RangeKey }) {
   const range = resolveRange(rangeKey);
-  const base = setting("base_currency", "USD");
-  const mine = collectedRevenue(range.start, range.end, { userId });
-  const prev = collectedRevenue(range.prevStart, range.prevEnd, { userId });
-  const person = get<any>("SELECT * FROM users WHERE id = ?", [userId]);
-  const myGoals = all<any>("SELECT * FROM goals WHERE demo = ? AND user_id = ? ORDER BY end_date DESC LIMIT 4", [demoFlag(), userId]).map((g) => ({ ...g, progress: goalProgress(g) }));
-  const myDeals = all<any>(
+  const base = await setting("base_currency", "USD");
+  const mine = await collectedRevenue(range.start, range.end, { userId });
+  const prev = await collectedRevenue(range.prevStart, range.prevEnd, { userId });
+  const person = await get<any>("SELECT * FROM users WHERE id = ?", [userId]);
+  const myGoalRows = await all<any>("SELECT * FROM goals WHERE demo = ? AND user_id = ? ORDER BY end_date DESC LIMIT 4", [await demoFlag(), userId]);
+  const myGoals = [];
+  for (const g of myGoalRows) myGoals.push({ ...g, progress: await goalProgress(g) });
+  const myDeals = await all<any>(
     "SELECT d.*, c.name AS client_name FROM deals d LEFT JOIN clients c ON c.id = d.client_id WHERE d.demo = ? AND d.salesperson_id = ? ORDER BY d.created_at DESC LIMIT 6",
-    [demoFlag(), userId]
+    [await demoFlag(), userId]
   );
-  const commission = get<any>(
+  const commission = await get<any>(
     "SELECT COALESCE(SUM(CASE WHEN status='Paid' THEN amount ELSE 0 END),0) AS paid, COALESCE(SUM(CASE WHEN status!='Paid' THEN amount ELSE 0 END),0) AS pending FROM commissions WHERE user_id = ?",
     [userId]
   );
   const growth = prev.amount > 0 ? ((mine.amount - prev.amount) / prev.amount) * 100 : 0;
-  const chart = monthlySeries(6).map((m) => ({ label: new Date(`${m.key}-02`).toLocaleDateString("en-US", { month: "short" }), value: m.revenue }));
+  const chart = (await monthlySeries(6)).map((m) => ({ label: new Date(`${m.key}-02`).toLocaleDateString("en-US", { month: "short" }), value: m.revenue }));
 
   return (
     <>

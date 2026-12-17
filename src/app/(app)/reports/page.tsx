@@ -38,16 +38,16 @@ export default async function ReportsPage({
 
   const sp = await searchParams;
   const type = typeof sp.type === "string" ? sp.type : "monthly";
-  const base = setting("base_currency", "USD");
-  const company = setting("company_name", "Coeso");
+  const base = await setting("base_currency", "USD");
+  const company = await setting("company_name", "Coeso");
   const range = resolveRange((sp.range as RangeKey) || "this-month", sp.from as string | undefined, sp.to as string | undefined);
-  const demoWorkspace = isDemo();
+  const demoWorkspace = await isDemo();
 
-  const revenue = collectedRevenue(range.start, range.end);
-  const expenses = expensesTotal(range.start, range.end);
-  const outstanding = outstandingTotal(range.start, range.end);
+  const revenue = await collectedRevenue(range.start, range.end);
+  const expenses = await expensesTotal(range.start, range.end);
+  const outstanding = await outstandingTotal(range.start, range.end);
   const net = revenue.amount - expenses.paid;
-  const subs = subscriptionStats();
+  const subs = await subscriptionStats();
 
   let title = TYPES.find((t) => t.key === type)?.label ?? "Report";
   let columns: string[] = [];
@@ -63,15 +63,15 @@ export default async function ReportsPage({
   if (type === "daily") {
     const day = range.days > 1 ? todayStr() : range.start;
     title = `Daily financial report — ${prettyDate(day)}`;
-    const txRows = all<any>(
+    const txRows = await all<any>(
       `SELECT t.*, s.name AS stream_name FROM transactions t LEFT JOIN revenue_streams s ON s.id = t.stream_id
        WHERE t.demo = ? AND t.tx_date = ? ORDER BY t.id`,
-      [demoFlag(), day]
+      [await demoFlag(), day]
     );
     columns = ["Code", "Transaction", "Stream", "Status", "Amount", "USD value"];
     rows = txRows.map((t) => [t.code, t.title, t.stream_name ?? "—", t.status, `${t.amount} ${t.currency}`, fmtMoney(t.base_amount, "USD")]);
-    const dayRev = collectedRevenue(day, day).amount;
-    const dayExp = expensesTotal(day, day).paid;
+    const dayRev = (await collectedRevenue(day, day)).amount;
+    const dayExp = (await expensesTotal(day, day)).paid;
     summary = [
       { label: "Collected today", value: fmtMoney(dayRev, base) },
       { label: "Expenses today", value: fmtMoney(dayExp, base) },
@@ -83,20 +83,21 @@ export default async function ReportsPage({
     title = `Weekly revenue report — ${prettyDate(start)} to ${prettyDate(todayStr())}`;
     const days = Array.from({ length: 7 }, (_, i) => addDays(start, i));
     columns = ["Date", "Collected revenue", "Expenses", "Net"];
-    rows = days.map((d) => {
-      const r = collectedRevenue(d, d).amount;
-      const e = expensesTotal(d, d).paid;
-      return [prettyDate(d), fmtMoney(r, base), fmtMoney(e, base), fmtMoney(r - e, base)];
-    });
-    const weekRev = collectedRevenue(start, todayStr()).amount;
+    rows = [];
+    for (const d of days) {
+      const r = (await collectedRevenue(d, d)).amount;
+      const e = (await expensesTotal(d, d)).paid;
+      rows.push([prettyDate(d), fmtMoney(r, base), fmtMoney(e, base), fmtMoney(r - e, base)]);
+    }
+    const weekRev = (await collectedRevenue(start, todayStr())).amount;
     summary = [
       { label: "Collected this week", value: fmtMoney(weekRev, base) },
-      { label: "Transactions", value: String(collectedRevenue(start, todayStr()).count) },
-      { label: "Outstanding", value: fmtMoney(outstandingTotal(start, todayStr()).amount, base) },
-      { label: "Net profit", value: fmtMoney(weekRev - expensesTotal(start, todayStr()).paid, base) },
+      { label: "Transactions", value: String((await collectedRevenue(start, todayStr())).count) },
+      { label: "Outstanding", value: fmtMoney((await outstandingTotal(start, todayStr())).amount, base) },
+      { label: "Net profit", value: fmtMoney(weekRev - (await expensesTotal(start, todayStr())).paid, base) },
     ];
   } else if (type === "monthly" || type === "quarterly" || type === "annual" || type === "pnl") {
-    const months = monthlySeries(type === "annual" ? 12 : type === "quarterly" ? 3 : 1);
+    const months = await monthlySeries(type === "annual" ? 12 : type === "quarterly" ? 3 : 1);
     columns = ["Month", "Revenue", "Expenses", "Net profit"];
     rows = months.map((m) => [m.key, fmtMoney(m.revenue, base), fmtMoney(m.expenses, base), fmtMoney(m.profit, base)]);
     const totalRev = months.reduce((s, m) => s + m.revenue, 0);
@@ -110,7 +111,7 @@ export default async function ReportsPage({
     ];
     csvType = "transactions";
   } else if (type === "streams") {
-    const streams = streamBreakdown(range.start, range.end);
+    const streams = await streamBreakdown(range.start, range.end);
     columns = ["Stream", "Revenue", "Share", "Transactions", "Target", "Achievement"];
     rows = streams.map((s) => {
       const target = Number(s.target_amount ?? 0);
@@ -125,7 +126,7 @@ export default async function ReportsPage({
     });
     csvType = null;
   } else if (type === "salespeople") {
-    const people = topSalespeople(range.start, range.end, 100);
+    const people = await topSalespeople(range.start, range.end, 100);
     columns = ["Salesperson", "Revenue", "Transactions", "Target", "Achievement"];
     rows = people.map((p) => [
       p.name,
@@ -137,7 +138,7 @@ export default async function ReportsPage({
     csvType = "transactions";
   } else if (type === "subscriptions") {
     columns = ["Plan", "Active subscribers", "Monthly revenue", "Share of MRR"];
-    rows = all<any>("SELECT id, name FROM subscription_plans").map((p) => {
+    rows = (await all<any>("SELECT id, name FROM subscription_plans")).map((p) => {
       const active = subs.active.filter((s) => s.plan_id === p.id);
       const value = active.reduce((a, s) => a + monthlyValue(s), 0);
       return [p.name, active.length, fmtMoney(value, base), subs.mrr ? `${((value / subs.mrr) * 100).toFixed(1)}%` : "0.0%"];
@@ -150,7 +151,7 @@ export default async function ReportsPage({
     ];
     csvType = "subscriptions";
   } else if (type === "expenses") {
-    const cats = expenseBreakdown(range.start, range.end);
+    const cats = await expenseBreakdown(range.start, range.end);
     columns = ["Category", "Amount", "Share", "Records"];
     const total = cats.reduce((s, c) => s + c.amount, 0);
     rows = cats.map((c) => [c.name, fmtMoney(c.amount, base), total ? `${((c.amount / total) * 100).toFixed(1)}%` : "0.0%", c.count]);
@@ -163,10 +164,9 @@ export default async function ReportsPage({
     ];
     csvType = "expenses";
   } else if (type === "goals") {
-    const goals = all<any>("SELECT * FROM goals WHERE demo = ? ORDER BY start_date DESC", [demoFlag()]).map((g) => ({
-      ...g,
-      p: goalProgress(g),
-    }));
+    const goalRows = await all<any>("SELECT * FROM goals WHERE demo = ? ORDER BY start_date DESC", [await demoFlag()]);
+    const goals = [];
+    for (const g of goalRows) goals.push({ ...g, p: await goalProgress(g) });
     columns = ["Goal", "Period", "Target", "Achieved", "Result", "Status"];
     rows = goals.map((g) => [g.name, `${prettyDate(g.start_date)} → ${prettyDate(g.end_date)}`, fmtMoney(g.p.targetBase, base), fmtMoney(g.p.achieved, base), `${g.p.percent.toFixed(1)}%`, g.p.status]);
     summary = [
@@ -217,7 +217,7 @@ export default async function ReportsPage({
             <span className="brand-mark" style={{ width: 42, height: 42, fontSize: 17 }}>CF</span>
             <div>
               <div style={{ fontSize: 18, fontWeight: 650 }}>{company} Finance</div>
-              <div className="small muted">{setting("company_tagline", "Revenue Intelligence & Business Performance")}</div>
+              <div className="small muted">{await setting("company_tagline", "Revenue Intelligence & Business Performance")}</div>
             </div>
           </div>
           <div className="right">

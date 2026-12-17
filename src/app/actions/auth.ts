@@ -19,33 +19,35 @@ export async function setupOwner(formData: FormData): Promise<ActionResult> {
   if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) return { ok: false, error: "Enter a valid email address." };
   if (password.length < 8) return { ok: false, error: "Use a password with at least 8 characters." };
 
-  const existing = get<any>("SELECT id FROM users WHERE email = ?", [email]);
+  const existing = await get<any>("SELECT id FROM users WHERE email = ?", [email]);
   if (existing) return { ok: false, error: "An account with this email already exists. Sign in instead." };
 
   let userId = 0;
   try {
-    transaction(() => {
+    await transaction(async () => {
       const now = nowIso();
       userId = Number(
-        run(
-          `INSERT INTO users (name, email, password_hash, role, commission_rate, commission_fixed, target_amount, join_date, status, demo, created_at)
+        (
+          await run(
+            `INSERT INTO users (name, email, password_hash, role, commission_rate, commission_fixed, target_amount, join_date, status, demo, created_at)
            VALUES (?, ?, ?, 'OWNER', 0, 0, ?, ?, 'Active', 0, ?)`,
-          [name, email, hashPassword(password), target, todayStr(), now]
+            [name, email, hashPassword(password), target, todayStr(), now]
+          )
         ).lastInsertRowid
       );
-      setSetting("company_name", company);
-      setSetting("base_currency", currency);
-      setSetting("company_email", email);
-      setSetting("onboarded", "1");
-      setSetting("demo_mode", demo ? "1" : "0");
+      await setSetting("company_name", company);
+      await setSetting("base_currency", currency);
+      await setSetting("company_email", email);
+      await setSetting("onboarded", "1");
+      await setSetting("demo_mode", demo ? "1" : "0");
       if (target > 0) {
-        run(
+        await run(
           `INSERT INTO goals (name, metric, period, target_amount, currency, start_date, end_date, priority, status, description, demo, created_at)
            VALUES (?, 'Total revenue', 'Monthly', ?, ?, ?, ?, 'High', 'Not Started', 'Initial monthly revenue target set during onboarding.', 0, ?)`,
           [`Monthly revenue target`, target, currency, monthStart(todayStr()), monthEnd(todayStr()), now]
         );
       }
-      if (demo) seedDemo();
+      if (demo) await seedDemo();
     });
   } catch (err: any) {
     return { ok: false, error: err?.message ?? "Could not create the workspace." };
@@ -60,7 +62,7 @@ export async function login(formData: FormData): Promise<ActionResult> {
   const password = String(formData.get("password") || "");
   const wait = loginBlockedMinutes(email);
   if (wait > 0) return { ok: false, error: `Too many failed sign-in tries. Wait ${wait} minute${wait === 1 ? "" : "s"} and try again.` };
-  const user = get<any>("SELECT id, password_hash, status FROM users WHERE email = ?", [email]);
+  const user = await get<any>("SELECT id, password_hash, status FROM users WHERE email = ?", [email]);
   if (!user) {
     recordLoginFailure(email);
     return { ok: false, error: "Email or password is not correct." };
@@ -86,9 +88,9 @@ export async function changeOwnPassword(formData: FormData): Promise<ActionResul
   const current = String(formData.get("current") || "");
   const next = String(formData.get("next") || "");
   if (next.length < 8) return { ok: false, error: "The new password needs at least 8 characters." };
-  const row = get<any>("SELECT password_hash FROM users WHERE id = ?", [user.id]);
+  const row = await get<any>("SELECT password_hash FROM users WHERE id = ?", [user.id]);
   if (!row || !verifyPassword(current, row.password_hash))
     return { ok: false, error: "Your current password is not correct." };
-  run("UPDATE users SET password_hash = ? WHERE id = ?", [hashPassword(next), user.id]);
+  await run("UPDATE users SET password_hash = ? WHERE id = ?", [hashPassword(next), user.id]);
   return { ok: true, message: "Password updated." };
 }

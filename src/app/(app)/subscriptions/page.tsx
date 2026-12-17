@@ -67,13 +67,13 @@ export default async function SubscriptionsPage({
 }) {
   const user = await getSession();
   const sp = await searchParams;
-  const base = setting("base_currency", "USD");
+  const base = await setting("base_currency", "USD");
   const q = typeof sp.q === "string" ? sp.q : "";
   const statusFilter = typeof sp.status === "string" ? sp.status : "";
   const planFilter = typeof sp.plan === "string" ? sp.plan : "";
 
-  const stats = subscriptionStats();
-  const planList = plans();
+  const stats = await subscriptionStats();
+  const planList = await plans();
 
   let subs = stats.rows;
   if (q) {

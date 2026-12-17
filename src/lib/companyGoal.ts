@@ -14,8 +14,8 @@ export function companyGoalKey(demo: boolean): string {
   return demo ? "company_goal_id_demo" : "company_goal_id_live";
 }
 
-export function companyGoalId(demo: boolean): number | null {
-  const id = Number(setting(companyGoalKey(demo), "") || 0);
+export async function companyGoalId(demo: boolean): Promise<number | null> {
+  const id = Number((await setting(companyGoalKey(demo), "")) || 0);
   return Number.isFinite(id) && id > 0 ? id : null;
 }
 

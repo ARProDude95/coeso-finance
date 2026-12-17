@@ -16,10 +16,10 @@ export const dynamic = "force-dynamic";
 
 export default async function ForecastingPage() {
   const user = await getSession();
-  const base = setting("base_currency", "USD");
-  const scenarios = allScenarios();
-  const expected = projection("Expected");
-  const history = monthlySeries(12);
+  const base = await setting("base_currency", "USD");
+  const scenarios = await allScenarios();
+  const expected = await projection("Expected");
+  const history = await monthlySeries(12);
   const canEdit = can(user!.role, "manage:settings");
 
   const tableRows = [
@@ -64,10 +64,10 @@ export default async function ForecastingPage() {
                   <ActionForm action={saveSettings} submitLabel="Save assumptions" small>
                     <input type="hidden" name="__keys" value="forecast_growth_conservative,forecast_growth_expected,forecast_growth_optimistic,forecast_expense_growth" />
                     <div className="form-grid" style={{ gridTemplateColumns: "1fr 1fr", gap: 10 }}>
-                      <TextField name="forecast_growth_conservative" label="Conservative % / month" type="number" step="0.1" defaultValue={setting("forecast_growth_conservative", "3")} />
-                      <TextField name="forecast_growth_expected" label="Expected % / month" type="number" step="0.1" defaultValue={setting("forecast_growth_expected", "8")} />
-                      <TextField name="forecast_growth_optimistic" label="Optimistic % / month" type="number" step="0.1" defaultValue={setting("forecast_growth_optimistic", "18")} />
-                      <TextField name="forecast_expense_growth" label="Expense growth % / month" type="number" step="0.1" defaultValue={setting("forecast_expense_growth", "2")} />
+                      <TextField name="forecast_growth_conservative" label="Conservative % / month" type="number" step="0.1" defaultValue={await setting("forecast_growth_conservative", "3")} />
+                      <TextField name="forecast_growth_expected" label="Expected % / month" type="number" step="0.1" defaultValue={await setting("forecast_growth_expected", "8")} />
+                      <TextField name="forecast_growth_optimistic" label="Optimistic % / month" type="number" step="0.1" defaultValue={await setting("forecast_growth_optimistic", "18")} />
+                      <TextField name="forecast_expense_growth" label="Expense growth % / month" type="number" step="0.1" defaultValue={await setting("forecast_expense_growth", "2")} />
                     </div>
                   </ActionForm>
                 </div>
@@ -174,7 +174,7 @@ export default async function ForecastingPage() {
             <Note>
               Conservative uses {scenarios[0].growth}% monthly growth on the 3 month revenue average, expected {scenarios[1].growth}%
               and optimistic {scenarios[2].growth}%. Expense projections use the recorded average with{" "}
-              {setting("forecast_expense_growth", "2")}% monthly growth. The current month figure uses money received so far plus
+              {await setting("forecast_expense_growth", "2")}% monthly growth. The current month figure uses money received so far plus
               your run rate, so all three scenarios show the same value. All yearly figures cover the next 12 months, not the
               calendar year.
             </Note>

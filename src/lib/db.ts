@@ -1,50 +1,91 @@
-import { DatabaseSync } from "node:sqlite";
+import { createClient, type Client, type ResultSet, type Transaction } from "@libsql/client";
+import { AsyncLocalStorage } from "node:async_hooks";
 import fs from "node:fs";
 import path from "node:path";
+import { pathToFileURL } from "node:url";
 import crypto from "node:crypto";
 
-const DATA_DIR =
-  process.env.COESO_DATA_DIR || (process.env.VERCEL ? "/tmp/coeso" : path.join(process.cwd(), "data"));
+type Runner = Pick<Client, "execute">;
 
 declare global {
   // eslint-disable-next-line no-var
-  var __coesoDb: DatabaseSync | undefined;
+  var __coesoClient: Client | undefined;
+  // eslint-disable-next-line no-var
+  var __coesoReady: Promise<void> | undefined;
 }
 
-export function db(): DatabaseSync {
-  if (global.__coesoDb) return global.__coesoDb;
-  fs.mkdirSync(DATA_DIR, { recursive: true });
-  const file = path.join(DATA_DIR, "coeso.db");
-  const d = new DatabaseSync(file);
-  d.exec("PRAGMA journal_mode = WAL;");
-  d.exec("PRAGMA foreign_keys = ON;");
-  migrate(d);
-  global.__coesoDb = d;
-  return d;
+function client(): Client {
+  if (global.__coesoClient) return global.__coesoClient;
+  const remote = process.env.TURSO_DATABASE_URL || process.env.COESO_DATABASE_URL || "";
+  if (remote) {
+    global.__coesoClient = createClient({ url: remote, authToken: process.env.TURSO_AUTH_TOKEN || undefined });
+    return global.__coesoClient;
+  }
+  // Local file for development and tests. On Vercel without a hosted URL this
+  // falls back to the temporary /tmp folder, which does not keep data.
+  const dir = process.env.COESO_DATA_DIR || (process.env.VERCEL ? "/tmp/coeso" : path.join(process.cwd(), "data"));
+  fs.mkdirSync(dir, { recursive: true });
+  const file = path.join(dir, "coeso.db");
+  global.__coesoClient = createClient({ url: pathToFileURL(file).href });
+  return global.__coesoClient;
 }
 
-export function all<T = any>(sql: string, params: any[] = []): T[] {
-  return db().prepare(sql).all(...params) as unknown as T[];
+const txStore = new AsyncLocalStorage<Transaction>();
+
+function runner(): Runner {
+  return txStore.getStore() ?? client();
 }
 
-export function get<T = any>(sql: string, params: any[] = []): T | undefined {
-  return db().prepare(sql).get(...params) as unknown as T | undefined;
+function ready(): Promise<void> {
+  if (!global.__coesoReady) global.__coesoReady = migrate();
+  return global.__coesoReady;
 }
 
-export function run(sql: string, params: any[] = []) {
-  return db().prepare(sql).run(...params);
+function clean(params: any[]): any[] {
+  return params.map((p) => (p === undefined ? null : typeof p === "boolean" ? (p ? 1 : 0) : p));
 }
 
-export function transaction<T>(fn: () => T): T {
-  const d = db();
-  d.exec("BEGIN");
+function plain(rs: ResultSet): Record<string, any>[] {
+  const out: Record<string, any>[] = [];
+  for (const row of rs.rows) {
+    const o: Record<string, any> = {};
+    for (let i = 0; i < rs.columns.length; i++) o[rs.columns[i]] = row[i];
+    out.push(o);
+  }
+  return out;
+}
+
+export async function all<T = any>(sql: string, params: any[] = []): Promise<T[]> {
+  await ready();
+  const rs = await runner().execute({ sql, args: clean(params) });
+  return plain(rs) as T[];
+}
+
+export async function get<T = any>(sql: string, params: any[] = []): Promise<T | undefined> {
+  const rows = await all<T>(sql, params);
+  return rows[0];
+}
+
+export async function run(sql: string, params: any[] = []) {
+  await ready();
+  const rs = await runner().execute({ sql, args: clean(params) });
+  return {
+    changes: Number(rs.rowsAffected),
+    lastInsertRowid: Number(rs.lastInsertRowid ?? 0),
+  };
+}
+
+export async function transaction<T>(fn: () => Promise<T> | T): Promise<T> {
+  await ready();
+  if (txStore.getStore()) return fn();
+  const tx = await client().transaction("write");
   try {
-    const result = fn();
-    d.exec("COMMIT");
+    const result = await txStore.run(tx, fn);
+    await tx.commit();
     return result;
   } catch (err) {
     try {
-      d.exec("ROLLBACK");
+      await tx.rollback();
     } catch {}
     throw err;
   }
@@ -321,13 +362,14 @@ CREATE TABLE IF NOT EXISTS exchange_rates (
 );
 `;
 
-function migrate(d: DatabaseSync) {
-  d.exec(SCHEMA);
-  const subCols = d.prepare("PRAGMA table_info(subscriptions)").all() as { name: string }[];
-  const subColNames = new Set(subCols.map((c) => c.name));
-  if (!subColNames.has("last_billed_at")) d.exec("ALTER TABLE subscriptions ADD COLUMN last_billed_at TEXT");
+async function migrate() {
+  const c = client();
+  await c.executeMultiple(SCHEMA);
+  const subCols = await c.execute("PRAGMA table_info(subscriptions)");
+  const subColNames = new Set(subCols.rows.map((r) => String(r["name"])));
+  if (!subColNames.has("last_billed_at")) await c.execute("ALTER TABLE subscriptions ADD COLUMN last_billed_at TEXT");
   if (!subColNames.has("past_due_notified_at"))
-    d.exec("ALTER TABLE subscriptions ADD COLUMN past_due_notified_at TEXT");
+    await c.execute("ALTER TABLE subscriptions ADD COLUMN past_due_notified_at TEXT");
   const defaults: Record<string, string> = {
     onboarded: "0",
     company_name: "Coeso",
@@ -355,14 +397,12 @@ function migrate(d: DatabaseSync) {
     forecast_growth_optimistic: "18",
     forecast_expense_growth: "2",
   };
-  const insert = d.prepare("INSERT OR IGNORE INTO settings (key, value) VALUES (?, ?)");
-  for (const [k, v] of Object.entries(defaults)) insert.run(k, v);
+  for (const [k, v] of Object.entries(defaults)) {
+    await c.execute({ sql: "INSERT OR IGNORE INTO settings (key, value) VALUES (?, ?)", args: [k, v] });
+  }
 
-  const catCount = d.prepare("SELECT COUNT(*) AS c FROM financial_categories").get() as any;
-  if (!catCount || catCount.c === 0) {
-    const ins = d.prepare(
-      "INSERT INTO financial_categories (name, kind, color) VALUES (?, ?, ?)"
-    );
+  const catCount = await c.execute("SELECT COUNT(*) AS c FROM financial_categories");
+  if (!catCount.rows[0] || Number(catCount.rows[0]["c"]) === 0) {
     const revenue: [string, string][] = [
       ["Memberships", "#22C55E"],
       ["Advertising", "#C5A15B"],
@@ -372,7 +412,6 @@ function migrate(d: DatabaseSync) {
       ["Events", "#FB923C"],
       ["Other Revenue", "#94A3B8"],
     ];
-    for (const [n, c] of revenue) ins.run(n, "revenue", c);
     const expenses: [string, string][] = [
       ["Software & Subscriptions", "#38BDF8"],
       ["Marketing", "#C5A15B"],
@@ -384,14 +423,21 @@ function migrate(d: DatabaseSync) {
       ["Infrastructure", "#60A5FA"],
       ["Other Expenses", "#94A3B8"],
     ];
-    for (const [n, c] of expenses) ins.run(n, "expense", c);
+    const stmts = [
+      ...revenue.map(([n, col]) => ({
+        sql: "INSERT INTO financial_categories (name, kind, color) VALUES (?, ?, ?)",
+        args: [n, "revenue", col],
+      })),
+      ...expenses.map(([n, col]) => ({
+        sql: "INSERT INTO financial_categories (name, kind, color) VALUES (?, ?, ?)",
+        args: [n, "expense", col],
+      })),
+    ];
+    await c.batch(stmts, "write");
   }
 
-  const streamCount = d.prepare("SELECT COUNT(*) AS c FROM revenue_streams").get() as any;
-  if (!streamCount || streamCount.c === 0) {
-    const ins = d.prepare(
-      "INSERT INTO revenue_streams (name, description, target_amount, color, created_at) VALUES (?, ?, ?, ?, ?)"
-    );
+  const streamCount = await c.execute("SELECT COUNT(*) AS c FROM revenue_streams");
+  if (!streamCount.rows[0] || Number(streamCount.rows[0]["c"]) === 0) {
     const ts = nowIso();
     const rows: [string, string, number, string][] = [
       ["Coeso Plus Memberships", "Recurring membership revenue from the Coeso Plus community.", 0, "#22C55E"],
@@ -403,69 +449,81 @@ function migrate(d: DatabaseSync) {
       ["Offers & Other Business Revenue", "One-off offers, audits and consulting packages.", 0, "#94A3B8"],
       ["Other Income", "Miscellaneous income that does not fit another stream.", 0, "#64748B"],
     ];
-    for (const r of rows) ins.run(r[0], r[1], r[2], r[3], ts);
+    await c.batch(
+      rows.map((r) => ({
+        sql: "INSERT INTO revenue_streams (name, description, target_amount, color, created_at) VALUES (?, ?, ?, ?, ?)",
+        args: [r[0], r[1], r[2], r[3], ts],
+      })),
+      "write"
+    );
   }
 
-  const planCount = d.prepare("SELECT COUNT(*) AS c FROM subscription_plans").get() as any;
-  if (!planCount || planCount.c === 0) {
-    const ins = d.prepare(
-      "INSERT INTO subscription_plans (name, amount, currency, interval, description) VALUES (?, ?, ?, ?, ?)"
+  const planCount = await c.execute("SELECT COUNT(*) AS c FROM subscription_plans");
+  if (!planCount.rows[0] || Number(planCount.rows[0]["c"]) === 0) {
+    const sql = "INSERT INTO subscription_plans (name, amount, currency, interval, description) VALUES (?, ?, ?, ?, ?)";
+    await c.batch(
+      [
+        { sql, args: ["Founding Membership", 19, "USD", "monthly", "Locked-in founding member price for early Coeso Plus members."] },
+        { sql, args: ["Standard Membership", 29, "USD", "monthly", "Standard Coeso Plus community membership."] },
+      ],
+      "write"
     );
-    ins.run("Founding Membership", 19, "USD", "monthly", "Locked-in founding member price for early Coeso Plus members.");
-    ins.run("Standard Membership", 29, "USD", "monthly", "Standard Coeso Plus community membership.");
   }
 
-  const rateCount = d.prepare("SELECT COUNT(*) AS c FROM exchange_rates").get() as any;
-  if (!rateCount || rateCount.c === 0) {
-    const ins = d.prepare(
-      "INSERT INTO exchange_rates (currency, rate_to_usd, effective_date, created_at) VALUES (?, ?, ?, ?)"
-    );
+  const rateCount = await c.execute("SELECT COUNT(*) AS c FROM exchange_rates");
+  if (!rateCount.rows[0] || Number(rateCount.rows[0]["c"]) === 0) {
     const ts = nowIso();
-    ins.run("USD", 1, "2026-01-01", ts);
-    ins.run("INR", 0.012, "2026-01-01", ts);
-    ins.run("EUR", 1.08, "2026-01-01", ts);
-    ins.run("GBP", 1.27, "2026-01-01", ts);
-    ins.run("AED", 0.2723, "2026-01-01", ts);
-    ins.run("SGD", 0.74, "2026-01-01", ts);
+    const sql = "INSERT INTO exchange_rates (currency, rate_to_usd, effective_date, created_at) VALUES (?, ?, ?, ?)";
+    await c.batch(
+      [
+        { sql, args: ["USD", 1, "2026-01-01", ts] },
+        { sql, args: ["INR", 0.012, "2026-01-01", ts] },
+        { sql, args: ["EUR", 1.08, "2026-01-01", ts] },
+        { sql, args: ["GBP", 1.27, "2026-01-01", ts] },
+        { sql, args: ["AED", 0.2723, "2026-01-01", ts] },
+        { sql, args: ["SGD", 0.74, "2026-01-01", ts] },
+      ],
+      "write"
+    );
   }
 }
 
-export function setting(key: string, fallback = ""): string {
-  const row = get<{ value: string }>("SELECT value FROM settings WHERE key = ?", [key]);
+export async function setting(key: string, fallback = ""): Promise<string> {
+  const row = await get<{ value: string }>("SELECT value FROM settings WHERE key = ?", [key]);
   return row?.value ?? fallback;
 }
 
-export function setSetting(key: string, value: string) {
-  run(
+export async function setSetting(key: string, value: string) {
+  await run(
     "INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
     [key, value]
   );
 }
 
-export function settingsMap(): Record<string, string> {
-  const rows = all<{ key: string; value: string }>("SELECT key, value FROM settings");
+export async function settingsMap(): Promise<Record<string, string>> {
+  const rows = await all<{ key: string; value: string }>("SELECT key, value FROM settings");
   const out: Record<string, string> = {};
   for (const r of rows) out[r.key] = r.value;
   return out;
 }
 
-export function isDemo(): boolean {
-  return setting("demo_mode", "0") === "1";
+export async function isDemo(): Promise<boolean> {
+  return (await setting("demo_mode", "0")) === "1";
 }
 
-export function demoFlag(): number {
-  return isDemo() ? 1 : 0;
+export async function demoFlag(): Promise<number> {
+  return (await isDemo()) ? 1 : 0;
 }
 
-export function logActivity(
+export async function logActivity(
   user: { id: number; name: string } | null,
   action: string,
   entity: string,
   entityId: string | number | null,
   detail: string
 ) {
-  run(
+  await run(
     "INSERT INTO activity_logs (user_id, user_name, action, entity, entity_id, detail, demo, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-    [user?.id ?? null, user?.name ?? "System", action, entity, String(entityId ?? ""), detail, demoFlag(), nowIso()]
+    [user?.id ?? null, user?.name ?? "System", action, entity, String(entityId ?? ""), detail, await demoFlag(), nowIso()]
   );
 }

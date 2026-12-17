@@ -8,8 +8,8 @@ export const dynamic = "force-dynamic";
 export default async function LoginPage() {
   const session = await getSession();
   if (session) redirect("/");
-  if (setting("onboarded", "0") !== "1") redirect("/setup");
-  const count = get<any>("SELECT COUNT(*) AS c FROM users WHERE status = 'Active'");
+  if (await setting("onboarded", "0") !== "1") redirect("/setup");
+  const count = await get<any>("SELECT COUNT(*) AS c FROM users WHERE status = 'Active'");
 
   return (
     <div className="auth-wrap">
@@ -48,7 +48,7 @@ export default async function LoginPage() {
             <span>
               <span className="brand-name">Coeso Finance</span>
               <span className="brand-sub" style={{ display: "block" }}>
-                {setting("company_name", "Coeso")}
+                {await setting("company_name", "Coeso")}
               </span>
             </span>
           </div>

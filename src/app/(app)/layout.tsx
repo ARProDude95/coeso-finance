@@ -14,11 +14,11 @@ export const dynamic = "force-dynamic";
 export default async function AppLayout({ children }: { children: React.ReactNode }) {
   const user = await getSession();
   if (!user) redirect("/login");
-  if (setting("onboarded", "0") !== "1") redirect("/setup");
+  if (await setting("onboarded", "0") !== "1") redirect("/setup");
 
-  const company = setting("company_name", "Coeso");
-  const demo = setting("demo_mode", "0") === "1";
-  const unread = unreadCount();
+  const company = await setting("company_name", "Coeso");
+  const demo = await setting("demo_mode", "0") === "1";
+  const unread = await unreadCount();
 
   return (
     <div className="app-shell">
@@ -40,10 +40,10 @@ export default async function AppLayout({ children }: { children: React.ReactNod
                 variant="primary"
               >
                 <TransactionForm
-                  streams={streams()}
-                  categories={categories("revenue")}
-                  clients={allClients()}
-                  people={people()}
+                  streams={await streams()}
+                  categories={await categories("revenue")}
+                  clients={await allClients()}
+                  people={await people()}
                 />
               </Drawer>
             ) : null

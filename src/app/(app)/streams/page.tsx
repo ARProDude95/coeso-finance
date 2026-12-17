@@ -30,21 +30,22 @@ function StreamForm({ stream }: { stream?: any }) {
 
 export default async function StreamsPage() {
   const user = await getSession();
-  const base = setting("base_currency", "USD");
-  const rows = all<any>("SELECT * FROM revenue_streams WHERE demo = ? OR demo = 0 ORDER BY archived, name", [demoFlag()]);
+  const base = await setting("base_currency", "USD");
+  const rows = await all<any>("SELECT * FROM revenue_streams WHERE demo = ? OR demo = 0 ORDER BY archived, name", [await demoFlag()]);
   const unique = Array.from(new Map(rows.map((r) => [r.name, r])).values());
 
   const thisMonthKey = monthKey(todayStr());
   const prevStart = monthStart(addMonths(monthStart(todayStr()), -1));
   const prevEnd = new Date(parseDay(monthStart(todayStr())).getTime() - 86400000).toISOString().slice(0, 10);
-  const totalAll = collectedRevenue("2000-01-01", "2999-12-31").amount;
-  const totalMonth = collectedRevenue(monthStart(todayStr()), todayStr()).amount;
+  const totalAll = (await collectedRevenue("2000-01-01", "2999-12-31")).amount;
+  const totalMonth = (await collectedRevenue(monthStart(todayStr()), todayStr())).amount;
 
-  const data = unique.map((s) => {
-    const lifetime = collectedRevenue("2000-01-01", "2999-12-31", { streamId: s.id });
-    const month = collectedRevenue(monthStart(todayStr()), todayStr(), { streamId: s.id });
-    const prev = collectedRevenue(prevStart, prevEnd, { streamId: s.id });
-    return {
+  const data = [];
+  for (const s of unique) {
+    const lifetime = await collectedRevenue("2000-01-01", "2999-12-31", { streamId: s.id });
+    const month = await collectedRevenue(monthStart(todayStr()), todayStr(), { streamId: s.id });
+    const prev = await collectedRevenue(prevStart, prevEnd, { streamId: s.id });
+    data.push({
       ...s,
       lifetime: lifetime.amount,
       txCount: lifetime.count,
@@ -53,8 +54,8 @@ export default async function StreamsPage() {
       growth: prev.amount > 0 ? ((month.amount - prev.amount) / prev.amount) * 100 : month.amount > 0 ? 100 : 0,
       avg: lifetime.count ? lifetime.amount / lifetime.count : 0,
       targetPct: s.target_amount > 0 ? (month.amount / s.target_amount) * 100 : null,
-    };
-  });
+    });
+  }
 
   const canManage = can(user!.role, "manage:streams");
   const active = data.filter((d) => !d.archived);

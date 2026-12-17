@@ -33,11 +33,11 @@ export default async function NotificationsPage({
   const user = await getSession();
   const sp = await searchParams;
   const filter = typeof sp.filter === "string" ? sp.filter : "all";
-  const rows = all<any>(
+  const rows = await all<any>(
     `SELECT * FROM notifications WHERE demo = ? ${filter === "unread" ? "AND read_at IS NULL" : ""} ORDER BY created_at DESC, id DESC LIMIT 200`,
-    [demoFlag()]
+    [await demoFlag()]
   );
-  const unread = all<any>("SELECT COUNT(*) AS c FROM notifications WHERE demo = ? AND read_at IS NULL", [demoFlag()])[0];
+  const unread = (await all<any>("SELECT COUNT(*) AS c FROM notifications WHERE demo = ? AND read_at IS NULL", [await demoFlag()]))[0];
   const canManage = can(user!.role, "manage:settings");
 
   return (
@@ -116,13 +116,13 @@ export default async function NotificationsPage({
             <ActionForm action={saveSettings} submitLabel="Save preferences" small>
               <input type="hidden" name="__keys" value="notify_milestones,notify_targets,notify_payments,notify_subscriptions,notify_expenses,notify_deals,notify_email" />
               <div className="stack">
-                <SelectField name="notify_milestones" label="Revenue milestones" defaultValue={setting("notify_milestones", "1")} options={[{ value: "1", label: "On" }, { value: "0", label: "Off" }]} />
-                <SelectField name="notify_targets" label="Goal and target alerts" defaultValue={setting("notify_targets", "1")} options={[{ value: "1", label: "On" }, { value: "0", label: "Off" }]} />
-                <SelectField name="notify_payments" label="Payments received and overdue" defaultValue={setting("notify_payments", "1")} options={[{ value: "1", label: "On" }, { value: "0", label: "Off" }]} />
-                <SelectField name="notify_subscriptions" label="Subscriptions" defaultValue={setting("notify_subscriptions", "1")} options={[{ value: "1", label: "On" }, { value: "0", label: "Off" }]} />
-                <SelectField name="notify_expenses" label="Expense limit alerts" defaultValue={setting("notify_expenses", "1")} options={[{ value: "1", label: "On" }, { value: "0", label: "Off" }]} />
-                <SelectField name="notify_deals" label="Deal notifications" defaultValue={setting("notify_deals", "1")} options={[{ value: "1", label: "On" }, { value: "0", label: "Off" }]} />
-                <SelectField name="notify_email" label="Email digests" defaultValue={setting("notify_email", "0")} options={[{ value: "0", label: "Off" }, { value: "1", label: "On (requires mail setup)" }]} />
+                <SelectField name="notify_milestones" label="Revenue milestones" defaultValue={await setting("notify_milestones", "1")} options={[{ value: "1", label: "On" }, { value: "0", label: "Off" }]} />
+                <SelectField name="notify_targets" label="Goal and target alerts" defaultValue={await setting("notify_targets", "1")} options={[{ value: "1", label: "On" }, { value: "0", label: "Off" }]} />
+                <SelectField name="notify_payments" label="Payments received and overdue" defaultValue={await setting("notify_payments", "1")} options={[{ value: "1", label: "On" }, { value: "0", label: "Off" }]} />
+                <SelectField name="notify_subscriptions" label="Subscriptions" defaultValue={await setting("notify_subscriptions", "1")} options={[{ value: "1", label: "On" }, { value: "0", label: "Off" }]} />
+                <SelectField name="notify_expenses" label="Expense limit alerts" defaultValue={await setting("notify_expenses", "1")} options={[{ value: "1", label: "On" }, { value: "0", label: "Off" }]} />
+                <SelectField name="notify_deals" label="Deal notifications" defaultValue={await setting("notify_deals", "1")} options={[{ value: "1", label: "On" }, { value: "0", label: "Off" }]} />
+                <SelectField name="notify_email" label="Email digests" defaultValue={await setting("notify_email", "0")} options={[{ value: "0", label: "Off" }, { value: "1", label: "On (requires mail setup)" }]} />
               </div>
             </ActionForm>
             <div className="divider" />

@@ -19,36 +19,37 @@ export default async function SalesPage({
 }) {
   const user = await getSession();
   const sp = await searchParams;
-  const base = setting("base_currency", "USD");
+  const base = await setting("base_currency", "USD");
   const range = resolveRange((sp.range as RangeKey) || "this-month", sp.from as string | undefined, sp.to as string | undefined);
   const tab = typeof sp.view === "string" ? sp.view : "people";
 
-  const sellers = all<any>(
+  const sellers = await all<any>(
     `SELECT u.*, t.name AS team_name FROM users u LEFT JOIN sales_teams t ON t.id = u.team_id
      WHERE u.demo = ? AND u.status = 'Active' AND u.role IN ('SALESPERSON','SALES_MANAGER','FINANCE_MANAGER','OWNER')
      ORDER BY u.name`,
-    [demoFlag()]
+    [await demoFlag()]
   );
 
-  const stats = sellers.map((p) => {
-    const rev = collectedRevenue(range.start, range.end, { userId: p.id });
-    const prev = collectedRevenue(range.prevStart, range.prevEnd, { userId: p.id });
-    const won = get<any>(
+  const stats: any[] = [];
+  for (const p of sellers) {
+    const rev = await collectedRevenue(range.start, range.end, { userId: p.id });
+    const prev = await collectedRevenue(range.prevStart, range.prevEnd, { userId: p.id });
+    const won = await get<any>(
       "SELECT COUNT(*) AS c, COALESCE(SUM(base_amount),0) AS v FROM deals WHERE demo = ? AND salesperson_id = ? AND status = 'Won'",
-      [demoFlag(), p.id]
+      [await demoFlag(), p.id]
     );
-    const lost = get<any>("SELECT COUNT(*) AS c FROM deals WHERE demo = ? AND salesperson_id = ? AND status = 'Lost'", [demoFlag(), p.id]);
-    const pending = get<any>(
+    const lost = await get<any>("SELECT COUNT(*) AS c FROM deals WHERE demo = ? AND salesperson_id = ? AND status = 'Lost'", [await demoFlag(), p.id]);
+    const pending = await get<any>(
       "SELECT COUNT(*) AS c FROM deals WHERE demo = ? AND salesperson_id = ? AND status IN ('Lead','Contacted','Negotiation','Proposal Sent')",
-      [demoFlag(), p.id]
+      [await demoFlag(), p.id]
     );
-    const comm = get<any>(
+    const comm = await get<any>(
       "SELECT COALESCE(SUM(amount),0) AS earned, COALESCE(SUM(CASE WHEN status='Paid' THEN amount ELSE 0 END),0) AS paid FROM commissions WHERE user_id = ? AND earned_on >= ? AND earned_on <= ?",
       [p.id, range.start, range.end]
     );
     const wonCount = Number(won?.c ?? 0);
     const lostCount = Number(lost?.c ?? 0);
-    return {
+    stats.push({
       ...p,
       revenue: rev.amount,
       txCount: rev.count,
@@ -60,10 +61,10 @@ export default async function SalesPage({
       commission: Number(comm?.earned ?? 0),
       commissionPaid: Number(comm?.paid ?? 0),
       targetPct: p.target_amount > 0 ? (rev.amount / p.target_amount) * 100 : 0,
-    };
-  });
+    });
+  }
 
-  const teamRows = all<any>("SELECT * FROM sales_teams WHERE demo = ?", [demoFlag()]).map((t) => {
+  const teamRows = (await all<any>("SELECT * FROM sales_teams WHERE demo = ?", [await demoFlag()])).map((t) => {
     const members = stats.filter((s) => s.team_id === t.id);
     return {
       ...t,
@@ -77,13 +78,13 @@ export default async function SalesPage({
   const totalRevenue = stats.reduce((s, p) => s + p.revenue, 0);
   const totalCommission = stats.reduce((s, p) => s + p.commission, 0);
   const totalPaid = stats.reduce((s, p) => s + p.commissionPaid, 0);
-  const deals = dealsSummary(range.start, range.end);
+  const deals = await dealsSummary(range.start, range.end);
   const leaderboard = stats.slice().sort((a, b) => b.revenue - a.revenue);
-  const commissions = all<any>(
+  const commissions = await all<any>(
     `SELECT c.*, u.name AS user_name, t.code, t.title FROM commissions c
      JOIN users u ON u.id = c.user_id LEFT JOIN transactions t ON t.id = c.transaction_id
      WHERE c.demo = ? ORDER BY c.earned_on DESC, c.id DESC LIMIT 60`,
-    [demoFlag()]
+    [await demoFlag()]
   );
 
   return (
@@ -242,7 +243,7 @@ export default async function SalesPage({
         <Card>
           <CardHead
             title="Commission records"
-            sub={`Calculated per eligible transaction · ${setting("commission_rate", "10")}% default rate`}
+            sub={`Calculated per eligible transaction · ${await setting("commission_rate", "10")}% default rate`}
             right={<span className="small muted">{commissions.filter((c) => c.status !== "Paid").length} pending</span>}
           />
           {commissions.length === 0 ? (

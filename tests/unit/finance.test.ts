@@ -7,8 +7,9 @@ import path from "node:path";
 const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "coeso-unit-"));
 process.env.COESO_DATA_DIR = dataDir;
 
-let db: any;
 let run: any;
+let get: any;
+let all: any;
 let setSetting: any;
 let collectedRevenue: any;
 let outstandingTotal: any;
@@ -32,7 +33,7 @@ let monthEnd: any;
 let monthKey: any;
 
 before(async () => {
-  ({ db, run, setSetting } = await import("../../src/lib/db"));
+  ({ run, get, all, setSetting } = await import("../../src/lib/db"));
   ({
     collectedRevenue,
     outstandingTotal,
@@ -47,10 +48,10 @@ before(async () => {
   ({ runBilling } = await import("../../src/lib/billing"));
   ({ pickCompanyGoal } = await import("../../src/lib/companyGoal"));
   ({ periodRange, periodMatches, todayStr, addDays, addMonths, monthStart, monthEnd, monthKey } = await import("../../src/lib/dates"));
-  db();
+  await get("SELECT 1");
 });
 
-function resetData() {
+async function resetData() {
   for (const t of [
     "payments",
     "commissions",
@@ -66,28 +67,27 @@ function resetData() {
     "users",
     "sales_teams",
   ]) {
-    run(`DELETE FROM ${t}`);
+    await run(`DELETE FROM ${t}`);
   }
-  setSetting("demo_mode", "0");
-  setSetting("base_currency", "USD");
-  setSetting("forecast_growth_conservative", "3");
-  setSetting("forecast_growth_expected", "8");
-  setSetting("forecast_growth_optimistic", "18");
-  setSetting("forecast_expense_growth", "2");
-  setSetting("notify_payments", "1");
+  await setSetting("demo_mode", "0");
+  await setSetting("base_currency", "USD");
+  await setSetting("forecast_growth_conservative", "3");
+  await setSetting("forecast_growth_expected", "8");
+  await setSetting("forecast_growth_optimistic", "18");
+  await setSetting("forecast_expense_growth", "2");
+  await setSetting("notify_payments", "1");
 }
 
 beforeEach(resetData);
 
 after(() => {
   try {
-    db?.().close();
+    fs.rmSync(dataDir, { recursive: true, force: true });
   } catch {}
-  fs.rmSync(dataDir, { recursive: true, force: true });
 });
 
 let txSeq = 0;
-function addTx(opts: {
+async function addTx(opts: {
   amount: number;
   status?: string;
   date?: string;
@@ -99,7 +99,7 @@ function addTx(opts: {
   txSeq++;
   const rate = opts.rate ?? 1;
   const now = new Date().toISOString();
-  const info = run(
+  const info = await run(
     `INSERT INTO transactions (code, title, amount, currency, rate_to_usd, base_amount, stream_id, salesperson_id,
       tx_date, status, recurrence, demo, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
     [
@@ -122,25 +122,25 @@ function addTx(opts: {
   return Number(info.lastInsertRowid);
 }
 
-function addPayment(txId: number, amount: number, opts?: { currency?: string; rate?: number; paidAt?: string }) {
+async function addPayment(txId: number, amount: number, opts?: { currency?: string; rate?: number; paidAt?: string }) {
   const rate = opts?.rate ?? 1;
-  run(
+  await run(
     `INSERT INTO payments (transaction_id, amount, currency, rate_to_usd, base_amount, paid_at, method, created_at)
      VALUES (?,?,?,?,?,?,?,?)`,
     [txId, amount, opts?.currency ?? "USD", rate, amount * rate, opts?.paidAt ?? todayStr(), "Bank Transfer", new Date().toISOString()]
   );
 }
 
-function addExpense(amount: number, status: string, date = todayStr()) {
+async function addExpense(amount: number, status: string, date = todayStr()) {
   const now = new Date().toISOString();
-  run(
+  await run(
     `INSERT INTO expenses (description, amount, currency, rate_to_usd, base_amount, date, status, recurrence, demo, created_at)
      VALUES (?,?,?,?,?,?,?,?,?,?)`,
     [`Expense ${amount}`, amount, "USD", 1, amount, date, status, "One-time", 0, now]
   );
 }
 
-function addSub(opts: {
+async function addSub(opts: {
   amount: number;
   interval: string;
   status?: string;
@@ -148,7 +148,7 @@ function addSub(opts: {
   renewalDate?: string;
   paymentStatus?: string;
 }) {
-  const info = run(
+  const info = await run(
     `INSERT INTO subscriptions (customer_name, amount, currency, rate_to_usd, base_amount, interval, start_date,
       renewal_date, status, cancelled_at, payment_status, demo, created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`,
     [
@@ -170,7 +170,7 @@ function addSub(opts: {
   return Number(info.lastInsertRowid);
 }
 
-function addGoal(opts: {
+async function addGoal(opts: {
   target: number;
   start: string;
   end: string;
@@ -179,7 +179,7 @@ function addGoal(opts: {
   streamId?: number | null;
 }) {
   const now = new Date().toISOString();
-  run(
+  await run(
     `INSERT INTO goals (name, metric, period, stream_id, target_amount, currency, start_date, end_date, priority, status, demo, created_at)
      VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`,
     [
@@ -200,68 +200,68 @@ function addGoal(opts: {
 }
 
 describe("revenue and outstanding calculations", () => {
-  test("part payments count only received money and leave the rest outstanding", () => {
-    const id = addTx({ amount: 1000, status: "Partially Paid" });
-    addPayment(id, 400);
-    assert.equal(collectedRevenue(todayStr(), todayStr()).amount, 400);
-    assert.equal(outstandingTotal(todayStr(), todayStr()).amount, 600);
+  test("part payments count only received money and leave the rest outstanding", async () => {
+    const id = await addTx({ amount: 1000, status: "Partially Paid" });
+    await addPayment(id, 400);
+    assert.equal((await collectedRevenue(todayStr(), todayStr())).amount, 400);
+    assert.equal((await outstandingTotal(todayStr(), todayStr())).amount, 600);
 
-    addPayment(id, 600);
-    assert.equal(collectedRevenue(todayStr(), todayStr()).amount, 1000);
-    assert.equal(outstandingTotal(todayStr(), todayStr()).amount, 0);
+    await addPayment(id, 600);
+    assert.equal((await collectedRevenue(todayStr(), todayStr())).amount, 1000);
+    assert.equal((await outstandingTotal(todayStr(), todayStr())).amount, 0);
   });
 
-  test("refunded and cancelled transactions never count as revenue", () => {
-    addTx({ amount: 500, status: "Paid" });
-    addTx({ amount: 300, status: "Cancelled" });
-    addTx({ amount: 200, status: "Refunded" });
-    assert.equal(collectedRevenue(todayStr(), todayStr()).amount, 500);
-    assert.equal(outstandingTotal(todayStr(), todayStr()).amount, 0);
+  test("refunded and cancelled transactions never count as revenue", async () => {
+    await addTx({ amount: 500, status: "Paid" });
+    await addTx({ amount: 300, status: "Cancelled" });
+    await addTx({ amount: 200, status: "Refunded" });
+    assert.equal((await collectedRevenue(todayStr(), todayStr())).amount, 500);
+    assert.equal((await outstandingTotal(todayStr(), todayStr())).amount, 0);
   });
 
-  test("a Paid transaction without payment rows counts its full base amount", () => {
-    addTx({ amount: 250, status: "Paid" });
-    assert.equal(collectedRevenue(todayStr(), todayStr()).amount, 250);
+  test("a Paid transaction without payment rows counts its full base amount", async () => {
+    await addTx({ amount: 250, status: "Paid" });
+    assert.equal((await collectedRevenue(todayStr(), todayStr())).amount, 250);
   });
 
-  test("revenue respects the date range", () => {
-    addTx({ amount: 100, status: "Paid", date: "2026-01-15" });
-    addTx({ amount: 200, status: "Paid", date: "2026-02-15" });
-    assert.equal(collectedRevenue("2026-01-01", "2026-01-31").amount, 100);
-    assert.equal(collectedRevenue("2026-01-01", "2026-02-28").amount, 300);
+  test("revenue respects the date range", async () => {
+    await addTx({ amount: 100, status: "Paid", date: "2026-01-15" });
+    await addTx({ amount: 200, status: "Paid", date: "2026-02-15" });
+    assert.equal((await collectedRevenue("2026-01-01", "2026-01-31")).amount, 100);
+    assert.equal((await collectedRevenue("2026-01-01", "2026-02-28")).amount, 300);
   });
 
-  test("foreign currency amounts convert with the stored rate", () => {
-    assert.equal(rateFor("EUR"), 1.08);
-    addTx({ amount: 100, currency: "EUR", rate: 1.08, status: "Paid" });
-    assert.equal(collectedRevenue(todayStr(), todayStr()).amount, 108);
+  test("foreign currency amounts convert with the stored rate", async () => {
+    assert.equal(await rateFor("EUR"), 1.08);
+    await addTx({ amount: 100, currency: "EUR", rate: 1.08, status: "Paid" });
+    assert.equal((await collectedRevenue(todayStr(), todayStr())).amount, 108);
   });
 
-  test("pending transactions show as outstanding, not collected", () => {
-    addTx({ amount: 750, status: "Pending" });
-    assert.equal(collectedRevenue(todayStr(), todayStr()).amount, 0);
-    assert.equal(outstandingTotal(todayStr(), todayStr()).amount, 750);
+  test("pending transactions show as outstanding, not collected", async () => {
+    await addTx({ amount: 750, status: "Pending" });
+    assert.equal((await collectedRevenue(todayStr(), todayStr())).amount, 0);
+    assert.equal((await outstandingTotal(todayStr(), todayStr())).amount, 750);
   });
 });
 
 describe("expense calculations", () => {
-  test("paid expenses count in profit, unpaid do not", () => {
-    addExpense(120, "Paid");
-    addExpense(80, "Pending");
-    const exp = expensesTotal(todayStr(), todayStr());
+  test("paid expenses count in profit, unpaid do not", async () => {
+    await addExpense(120, "Paid");
+    await addExpense(80, "Pending");
+    const exp = await expensesTotal(todayStr(), todayStr());
     assert.equal(exp.paid, 120);
     assert.equal(exp.total, 200);
   });
 });
 
 describe("subscription MRR", () => {
-  test("MRR excludes cancelled plans and normalises billing intervals", () => {
-    addSub({ amount: 100, interval: "monthly" });
-    addSub({ amount: 1200, interval: "annual" });
-    addSub({ amount: 300, interval: "quarterly" });
-    addSub({ amount: 500, interval: "monthly", status: "Cancelled", cancelledAt: todayStr() });
+  test("MRR excludes cancelled plans and normalises billing intervals", async () => {
+    await addSub({ amount: 100, interval: "monthly" });
+    await addSub({ amount: 1200, interval: "annual" });
+    await addSub({ amount: 300, interval: "quarterly" });
+    await addSub({ amount: 500, interval: "monthly", status: "Cancelled", cancelledAt: todayStr() });
 
-    const stats = subscriptionStats();
+    const stats = await subscriptionStats();
     assert.equal(stats.activeCount, 3);
     assert.equal(stats.cancelled.length, 1);
     assert.ok(Math.abs(stats.mrr - 300) < 1e-9);
@@ -271,13 +271,13 @@ describe("subscription MRR", () => {
 });
 
 describe("subscription billing", () => {
-  test("a due renewal creates one pending revenue transaction and advances the renewal date", () => {
-    const id = addSub({ amount: 100, interval: "monthly", renewalDate: todayStr() });
-    const res = runBilling();
+  test("a due renewal creates one pending revenue transaction and advances the renewal date", async () => {
+    const id = await addSub({ amount: 100, interval: "monthly", renewalDate: todayStr() });
+    const res = await runBilling();
     assert.equal(res.billed, 1);
     assert.equal(res.subscriptions, 1);
 
-    const tx = db().prepare("SELECT * FROM transactions WHERE invoice_no = ?").get(`SUB-${id}-${todayStr()}`) as any;
+    const tx = await get("SELECT * FROM transactions WHERE invoice_no = ?", [`SUB-${id}-${todayStr()}`]);
     assert.ok(tx, "renewal transaction should exist");
     assert.equal(tx.status, "Pending");
     assert.equal(Number(tx.amount), 100);
@@ -286,65 +286,65 @@ describe("subscription billing", () => {
     assert.equal(tx.method, "Subscription");
     assert.match(tx.code, /^CTX-\d{5}$/);
 
-    const sub = db().prepare("SELECT * FROM subscriptions WHERE id = ?").get(id) as any;
+    const sub = await get("SELECT * FROM subscriptions WHERE id = ?", [id]);
     assert.equal(sub.renewal_date, addMonths(todayStr(), 1));
     assert.equal(sub.payment_status, "Pending");
     assert.ok(sub.last_billed_at);
 
-    const again = runBilling();
+    const again = await runBilling();
     assert.equal(again.billed, 0);
-    const count = db().prepare("SELECT COUNT(*) AS c FROM transactions WHERE invoice_no = ?").get(`SUB-${id}-${todayStr()}`) as any;
+    const count = await get("SELECT COUNT(*) AS c FROM transactions WHERE invoice_no = ?", [`SUB-${id}-${todayStr()}`]);
     assert.equal(Number(count.c), 1);
   });
 
-  test("annual and quarterly renewals advance by their billing interval", () => {
-    const annualId = addSub({ amount: 1200, interval: "annual", renewalDate: todayStr() });
-    const qId = addSub({ amount: 300, interval: "quarterly", renewalDate: addDays(todayStr(), -1) });
-    const res = runBilling();
+  test("annual and quarterly renewals advance by their billing interval", async () => {
+    const annualId = await addSub({ amount: 1200, interval: "annual", renewalDate: todayStr() });
+    const qId = await addSub({ amount: 300, interval: "quarterly", renewalDate: addDays(todayStr(), -1) });
+    const res = await runBilling();
     assert.equal(res.billed, 2);
-    const annual = db().prepare("SELECT renewal_date FROM subscriptions WHERE id = ?").get(annualId) as any;
+    const annual = await get("SELECT renewal_date FROM subscriptions WHERE id = ?", [annualId]);
     assert.equal(annual.renewal_date, addMonths(todayStr(), 12));
-    const q = db().prepare("SELECT renewal_date FROM subscriptions WHERE id = ?").get(qId) as any;
+    const q = await get("SELECT renewal_date FROM subscriptions WHERE id = ?", [qId]);
     assert.equal(q.renewal_date, addMonths(addDays(todayStr(), -1), 3));
   });
 
-  test("future and cancelled subscriptions are not billed", () => {
-    addSub({ amount: 100, interval: "monthly", renewalDate: addDays(todayStr(), 5) });
-    addSub({ amount: 200, interval: "monthly", status: "Cancelled", cancelledAt: todayStr(), renewalDate: todayStr() });
-    const res = runBilling();
+  test("future and cancelled subscriptions are not billed", async () => {
+    await addSub({ amount: 100, interval: "monthly", renewalDate: addDays(todayStr(), 5) });
+    await addSub({ amount: 200, interval: "monthly", status: "Cancelled", cancelledAt: todayStr(), renewalDate: todayStr() });
+    const res = await runBilling();
     assert.equal(res.billed, 0);
-    const count = db().prepare("SELECT COUNT(*) AS c FROM transactions WHERE invoice_no LIKE 'SUB-%'").get() as any;
+    const count = await get("SELECT COUNT(*) AS c FROM transactions WHERE invoice_no LIKE 'SUB-%'");
     assert.equal(Number(count.c), 0);
   });
 
-  test("past-due payments raise one alert per subscription each day and respect preferences", () => {
-    const id = addSub({
+  test("past-due payments raise one alert per subscription each day and respect preferences", async () => {
+    const id = await addSub({
       amount: 50,
       interval: "monthly",
       status: "Past Due",
       paymentStatus: "Failed",
       renewalDate: addDays(todayStr(), -3),
     });
-    const first = runBilling();
+    const first = await runBilling();
     assert.equal(first.alerts, 1);
-    const rows = db().prepare("SELECT * FROM notifications WHERE type = 'payment_overdue'").all() as any[];
+    const rows = await all("SELECT * FROM notifications WHERE type = 'payment_overdue'");
     assert.equal(rows.length, 1);
     assert.equal(rows[0].title, "Subscription payment past due");
     assert.equal(rows[0].level, "danger");
     assert.match(rows[0].message, /has not paid/);
-    const marked = db().prepare("SELECT past_due_notified_at FROM subscriptions WHERE id = ?").get(id) as any;
+    const marked = await get("SELECT past_due_notified_at FROM subscriptions WHERE id = ?", [id]);
     assert.equal(marked.past_due_notified_at, todayStr());
 
-    const second = runBilling();
+    const second = await runBilling();
     assert.equal(second.alerts, 0);
-    assert.equal(Number((db().prepare("SELECT COUNT(*) AS c FROM notifications WHERE type = 'payment_overdue'").get() as any).c), 1);
+    assert.equal(Number((await get("SELECT COUNT(*) AS c FROM notifications WHERE type = 'payment_overdue'")).c), 1);
 
-    setSetting("notify_payments", "0");
-    run("DELETE FROM notifications");
-    run("UPDATE subscriptions SET past_due_notified_at = NULL WHERE id = ?", [id]);
-    const muted = runBilling();
+    await setSetting("notify_payments", "0");
+    await run("DELETE FROM notifications");
+    await run("UPDATE subscriptions SET past_due_notified_at = NULL WHERE id = ?", [id]);
+    const muted = await runBilling();
     assert.equal(muted.alerts, 0);
-    assert.equal(Number((db().prepare("SELECT COUNT(*) AS c FROM notifications").get() as any).c), 0);
+    assert.equal(Number((await get("SELECT COUNT(*) AS c FROM notifications")).c), 0);
   });
 });
 
@@ -390,15 +390,15 @@ describe("company goal selection", () => {
 });
 
 describe("goal progress", () => {
-  test("counts collected revenue inside the goal dates and reports On Track", () => {
-    addTx({ amount: 500, status: "Paid" });
+  test("counts collected revenue inside the goal dates and reports On Track", async () => {
+    await addTx({ amount: 500, status: "Paid" });
     const goal = {
       target_amount: 1000,
       currency: "USD",
       start_date: addDays(todayStr(), -10),
       end_date: addDays(todayStr(), 10),
     };
-    const p = goalProgress(goal);
+    const p = await goalProgress(goal);
     assert.equal(p.achieved, 500);
     assert.equal(p.remaining, 500);
     assert.equal(p.percent, 50);
@@ -407,10 +407,10 @@ describe("goal progress", () => {
     assert.equal(p.requiredDaily, 50);
   });
 
-  test("filters revenue by stream, salesperson and team scope", () => {
-    addTx({ amount: 300, status: "Paid", streamId: 1 });
-    addTx({ amount: 700, status: "Paid", streamId: 2 });
-    const p = goalProgress({
+  test("filters revenue by stream, salesperson and team scope", async () => {
+    await addTx({ amount: 300, status: "Paid", streamId: 1 });
+    await addTx({ amount: 700, status: "Paid", streamId: 2 });
+    const p = await goalProgress({
       target_amount: 1000,
       currency: "USD",
       stream_id: 1,
@@ -420,8 +420,8 @@ describe("goal progress", () => {
     assert.equal(p.achieved, 300);
   });
 
-  test("converts a goal target to the base currency", () => {
-    const p = goalProgress({
+  test("converts a goal target to the base currency", async () => {
+    const p = await goalProgress({
       target_amount: 100,
       currency: "EUR",
       start_date: addDays(todayStr(), -5),
@@ -430,9 +430,9 @@ describe("goal progress", () => {
     assert.ok(Math.abs(p.targetBase - 108) < 1e-9);
   });
 
-  test("marks achieved goals and reached milestones", () => {
-    addTx({ amount: 150, status: "Paid" });
-    const p = goalProgress({
+  test("marks achieved goals and reached milestones", async () => {
+    await addTx({ amount: 150, status: "Paid" });
+    const p = await goalProgress({
       target_amount: 100,
       currency: "USD",
       start_date: addDays(todayStr(), -5),
@@ -446,8 +446,8 @@ describe("goal progress", () => {
     assert.equal(reached.get(150), true);
   });
 
-  test("marks ended goals without the target as Missed", () => {
-    const p = goalProgress({
+  test("marks ended goals without the target as Missed", async () => {
+    const p = await goalProgress({
       target_amount: 500,
       currency: "USD",
       start_date: addDays(todayStr(), -30),
@@ -456,8 +456,8 @@ describe("goal progress", () => {
     assert.equal(p.status, "Missed");
   });
 
-  test("marks a goal that has not started yet as Not Started", () => {
-    const p = goalProgress({
+  test("marks a goal that has not started yet as Not Started", async () => {
+    const p = await goalProgress({
       target_amount: 500,
       currency: "USD",
       start_date: addDays(todayStr(), 2),
@@ -469,9 +469,9 @@ describe("goal progress", () => {
 });
 
 describe("series calculations", () => {
-  test("daily series stops at today even when the range ends later", () => {
-    addTx({ amount: 500, status: "Paid" });
-    const series = dailySeries(monthStart(todayStr()), monthEnd(todayStr()));
+  test("daily series stops at today even when the range ends later", async () => {
+    await addTx({ amount: 500, status: "Paid" });
+    const series = await dailySeries(monthStart(todayStr()), monthEnd(todayStr()));
     assert.ok(series.length >= 1);
     assert.ok(series.every((p: any) => p.date <= todayStr()));
     assert.equal(series[0].date, monthStart(todayStr()));
@@ -479,15 +479,15 @@ describe("series calculations", () => {
     assert.equal(series[series.length - 1].revenue, 500);
   });
 
-  test("daily series fills days without revenue with zero", () => {
-    const series = dailySeries(addDays(todayStr(), -6), todayStr());
+  test("daily series fills days without revenue with zero", async () => {
+    const series = await dailySeries(addDays(todayStr(), -6), todayStr());
     assert.equal(series.length, 7);
     assert.ok(series.every((p: any) => p.revenue === 0));
   });
 
-  test("monthly series reports collected revenue for the current month", () => {
-    addTx({ amount: 700, status: "Paid" });
-    const months = monthlySeries(3);
+  test("monthly series reports collected revenue for the current month", async () => {
+    await addTx({ amount: 700, status: "Paid" });
+    const months = await monthlySeries(3);
     assert.equal(months.length, 3);
     assert.equal(months[months.length - 1].key, monthKey(todayStr()));
     assert.equal(months[months.length - 1].revenue, 700);
@@ -495,15 +495,15 @@ describe("series calculations", () => {
 });
 
 describe("forecasting scenarios", () => {
-  beforeEach(() => {
-    addTx({ amount: 1000, status: "Paid", date: todayStr() });
-    addTx({ amount: 1000, status: "Paid", date: addMonths(todayStr(), -1) });
-    addTx({ amount: 1000, status: "Paid", date: addMonths(todayStr(), -2) });
-    addExpense(100, "Paid");
+  beforeEach(async () => {
+    await addTx({ amount: 1000, status: "Paid", date: todayStr() });
+    await addTx({ amount: 1000, status: "Paid", date: addMonths(todayStr(), -1) });
+    await addTx({ amount: 1000, status: "Paid", date: addMonths(todayStr(), -2) });
+    await addExpense(100, "Paid");
   });
 
-  test("scenarios use their own growth rate and produce different annual figures", () => {
-    const [c, e, o] = allScenarios();
+  test("scenarios use their own growth rate and produce different annual figures", async () => {
+    const [c, e, o] = await allScenarios();
     assert.deepEqual([c.scenario, e.scenario, o.scenario], ["Conservative", "Expected", "Optimistic"]);
     assert.deepEqual([c.growth, e.growth, o.growth], [3, 8, 18]);
     assert.equal(c.baseline, 1000);
@@ -517,16 +517,16 @@ describe("forecasting scenarios", () => {
     assert.ok(c.yearProjection > 0 && e.yearProjection > 0 && o.yearProjection > 0);
   });
 
-  test("annual figures are the sum of the next 12 months", () => {
-    const p = projection("Expected");
+  test("annual figures are the sum of the next 12 months", async () => {
+    const p = await projection("Expected");
     assert.equal(p.yearProjection, p.monthsAhead.reduce((s: number, m: any) => s + m.revenue, 0));
     assert.equal(p.yearExpenseProjection, p.monthsAhead.reduce((s: number, m: any) => s + m.expenses, 0));
     assert.equal(p.yearProfit, p.yearProjection - p.yearExpenseProjection);
   });
 
-  test("changing an assumption in settings changes the scenario", () => {
-    setSetting("forecast_growth_optimistic", "25");
-    const p = projection("Optimistic");
+  test("changing an assumption in settings changes the scenario", async () => {
+    await setSetting("forecast_growth_optimistic", "25");
+    const p = await projection("Optimistic");
     assert.equal(p.growth, 25);
   });
 });

@@ -5,8 +5,8 @@ import { SetupForm } from "@/components/auth-forms";
 export const dynamic = "force-dynamic";
 
 export default async function SetupPage() {
-  if (setting("onboarded", "0") === "1") {
-    const users = get<any>("SELECT COUNT(*) AS c FROM users");
+  if (await setting("onboarded", "0") === "1") {
+    const users = await get<any>("SELECT COUNT(*) AS c FROM users");
     if (Number(users?.c ?? 0) > 0) redirect("/login");
   }
 

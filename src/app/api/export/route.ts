@@ -22,14 +22,14 @@ export async function GET(request: Request) {
 
   const url = new URL(request.url);
   const type = url.searchParams.get("type") ?? "transactions";
-  const demo = demoFlag();
-  const company = setting("company_name", "Coeso");
+  const demo = await demoFlag();
+  const company = await setting("company_name", "Coeso");
   let body: string;
   let name: string;
 
   switch (type) {
     case "expenses": {
-      const rows = all<any>(
+      const rows = await all<any>(
         `SELECT e.*, c.name AS category_name FROM expenses e LEFT JOIN financial_categories c ON c.id = e.category_id
          WHERE e.demo = ? ORDER BY e.date DESC`,
         [demo]
@@ -55,7 +55,7 @@ export async function GET(request: Request) {
       break;
     }
     case "clients": {
-      const rows = all<any>(
+      const rows = await all<any>(
         `SELECT c.*, u.name AS owner, COALESCE((SELECT SUM(${COLLECTED}) FROM transactions t WHERE t.client_id = c.id),0) AS revenue
          FROM clients c LEFT JOIN users u ON u.id = c.salesperson_id WHERE c.demo = ? ORDER BY c.name`,
         [demo]
@@ -68,7 +68,7 @@ export async function GET(request: Request) {
       break;
     }
     case "deals": {
-      const rows = all<any>(
+      const rows = await all<any>(
         `SELECT d.*, c.name AS client_name, u.name AS owner FROM deals d
          LEFT JOIN clients c ON c.id = d.client_id LEFT JOIN users u ON u.id = d.salesperson_id
          WHERE d.demo = ? ORDER BY d.created_at DESC`,
@@ -82,7 +82,7 @@ export async function GET(request: Request) {
       break;
     }
     case "subscriptions": {
-      const rows = all<any>(
+      const rows = await all<any>(
         `SELECT s.*, p.name AS plan_name FROM subscriptions s LEFT JOIN subscription_plans p ON p.id = s.plan_id WHERE s.demo = ? ORDER BY s.start_date DESC`,
         [demo]
       );
@@ -94,7 +94,7 @@ export async function GET(request: Request) {
       break;
     }
     case "goals": {
-      const rows = all<any>("SELECT * FROM goals WHERE demo = ? ORDER BY start_date DESC", [demo]);
+      const rows = await all<any>("SELECT * FROM goals WHERE demo = ? ORDER BY start_date DESC", [demo]);
       body = csv([
         ["Goal", "Metric", "Period", "Target", "Currency", "Start", "End", "Priority", "Status", "Description"],
         ...rows.map((g) => [g.name, g.metric, g.period, g.target_amount, g.currency, g.start_date, g.end_date, g.priority, g.status, g.description]),
@@ -140,7 +140,7 @@ export async function GET(request: Request) {
         params.push(to);
       }
       sql += " ORDER BY t.tx_date DESC, t.id DESC";
-      const rows = all<any>(sql, params);
+      const rows = await all<any>(sql, params);
       body = csv([
         ["Code", "Title", "Client", "Stream", "Category", "Salesperson", "Date", "Payment date", "Status", "Type", "Method", "Invoice", "Amount", "Currency", "Rate to USD", "USD value", "Notes"],
         ...rows.map((t) => [

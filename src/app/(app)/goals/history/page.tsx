@@ -10,28 +10,28 @@ import { Icon } from "@/components/icons";
 export const dynamic = "force-dynamic";
 
 export default async function GoalHistoryPage() {
-  const base = setting("base_currency", "USD");
+  const base = await setting("base_currency", "USD");
   const keys = lastNMonthKeys(12);
-  const goals = all<any>("SELECT * FROM goals WHERE demo = ? ORDER BY start_date DESC", [demoFlag()]).map((g) => ({
-    ...g,
-    progress: goalProgress(g),
-  }));
+  const goalRows = await all<any>("SELECT * FROM goals WHERE demo = ? ORDER BY start_date DESC", [await demoFlag()]);
+  const goals = [];
+  for (const g of goalRows) goals.push({ ...g, progress: await goalProgress(g) });
 
-  const rows = keys.map((k) => {
+  const rows = [];
+  for (const k of keys) {
     const monthGoals = goals.filter((g) => g.start_date.slice(0, 7) <= k && g.end_date.slice(0, 7) >= k && g.period === "Monthly" && g.metric === "Total revenue");
     const target = monthGoals.reduce((s, g) => s + g.progress.targetBase, 0);
     const start = `${k}-01`;
     const end = new Date(Number(k.slice(0, 4)), Number(k.slice(5, 7)), 0).toISOString().slice(0, 10);
-    const actualMonth = collectedRevenue(start, end).amount;
-    return {
+    const actualMonth = (await collectedRevenue(start, end)).amount;
+    rows.push({
       key: k,
       label: monthLabel(k, true),
       target,
       actual: actualMonth,
       percent: target > 0 ? (actualMonth / target) * 100 : null,
       goals: monthGoals,
-    };
-  });
+    });
+  }
 
   const pastGoals = goals.filter((g) => g.end_date < todayStr());
   const totalTarget = rows.reduce((s, r) => s + r.target, 0);

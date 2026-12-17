@@ -32,11 +32,11 @@ export default async function GoalsPage({
 }) {
   const user = await getSession();
   const sp = await searchParams;
-  const base = setting("base_currency", "USD");
+  const base = await setting("base_currency", "USD");
   const filter = typeof sp.filter === "string" ? sp.filter : "active";
 
   let sql = "SELECT g.*, s.name AS stream_name, u.name AS user_name, t.name AS team_name FROM goals g LEFT JOIN revenue_streams s ON s.id = g.stream_id LEFT JOIN users u ON u.id = g.user_id LEFT JOIN sales_teams t ON t.id = g.team_id WHERE g.demo = ?";
-  const params: any[] = [demoFlag()];
+  const params: any[] = [await demoFlag()];
   if (filter === "active") {
     sql += " AND g.end_date >= ?";
     params.push(todayStr());
@@ -45,22 +45,27 @@ export default async function GoalsPage({
     params.push(todayStr());
   }
   sql += " ORDER BY g.end_date DESC, g.id DESC";
-  const rows = all<any>(sql, params).map((g) => ({ ...g, progress: goalProgress(g) }));
+  const goalRows = await all<any>(sql, params);
+  const rows = [];
+  for (const g of goalRows) rows.push({ ...g, progress: await goalProgress(g) });
 
   const active = rows.filter((g) => g.end_date >= todayStr());
   const achieved = rows.filter((g) => g.progress.percent >= 100);
   const atRisk = rows.filter((g) => g.progress.status === "At Risk");
   const totalTarget = active.reduce((s, g) => s + g.progress.targetBase, 0);
   const totalAchieved = active.reduce((s, g) => s + g.progress.achieved, 0);
+  const goalStreams = await streams(true);
+  const goalPeople = await people();
+  const goalTeams = await teams();
   const canManage = can(user!.role, "manage:goals");
   const isOwner = can(user!.role, "manage:settings");
-  const pinnedId = companyGoalId(demoFlag() === 1);
+  const pinnedId = await companyGoalId((await demoFlag()) === 1);
   const { goal: companyGoal, pinned: companyGoalPinned } = pickCompanyGoal(active, pinnedId);
 
-  const milestones = all<any>(
+  const milestones = await all<any>(
     `SELECT m.*, g.name AS goal_name FROM goal_milestones m JOIN goals g ON g.id = m.goal_id
      WHERE g.demo = ? ORDER BY m.reached_at DESC LIMIT 8`,
-    [demoFlag()]
+    [await demoFlag()]
   );
 
   const TABS = [
@@ -82,7 +87,7 @@ export default async function GoalsPage({
             </Link>
             {canManage && (
               <Drawer label="New goal" title="Create goal" action={saveGoal} submitLabel="Create goal">
-                <GoalForm streams={streams(true)} people={people()} teams={teams()} defaultCurrency={base} />
+                <GoalForm streams={goalStreams} people={goalPeople} teams={goalTeams} defaultCurrency={base} />
               </Drawer>
             )}
           </>
@@ -177,7 +182,7 @@ export default async function GoalsPage({
             action={
               canManage ? (
                 <Drawer label="Create goal" title="Create goal" action={saveGoal} submitLabel="Create goal" variant="primary">
-                  <GoalForm streams={streams(true)} people={people()} teams={teams()} defaultCurrency={base} />
+                  <GoalForm streams={goalStreams} people={goalPeople} teams={goalTeams} defaultCurrency={base} />
                 </Drawer>
               ) : undefined
             }
@@ -207,7 +212,7 @@ export default async function GoalsPage({
                       {canManage && (
                         <>
                           <Drawer label="Edit" icon="edit" title={`Edit ${g.name}`} action={saveGoal} submitLabel="Save goal" triggerClassName="icon-btn" hideTriggerLabel wide>
-                            <GoalForm goal={g} streams={streams(true)} people={people()} teams={teams()} defaultCurrency={base} />
+                            <GoalForm goal={g} streams={goalStreams} people={goalPeople} teams={goalTeams} defaultCurrency={base} />
                           </Drawer>
                           <ConfirmAction action={deleteGoal} id={g.id} title="Delete this goal?" message="Progress history for this goal is removed. Past revenue records stay untouched." />
                         </>

@@ -12,31 +12,34 @@ export const dynamic = "force-dynamic";
 
 export default async function StreamDetailPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
-  const stream = get<any>("SELECT * FROM revenue_streams WHERE id = ?", [Number(id)]);
+  const stream = await get<any>("SELECT * FROM revenue_streams WHERE id = ?", [Number(id)]);
   if (!stream) notFound();
-  const base = setting("base_currency", "USD");
+  const base = await setting("base_currency", "USD");
 
-  const lifetime = collectedRevenue("2000-01-01", "2999-12-31", { streamId: stream.id });
-  const month = collectedRevenue(monthStart(todayStr()), todayStr(), { streamId: stream.id });
+  const lifetime = await collectedRevenue("2000-01-01", "2999-12-31", { streamId: stream.id });
+  const month = await collectedRevenue(monthStart(todayStr()), todayStr(), { streamId: stream.id });
   const prevStart = monthStart(addMonths(monthStart(todayStr()), -1));
   const prevEnd = new Date(parseDay(monthStart(todayStr())).getTime() - 86400000).toISOString().slice(0, 10);
-  const prev = collectedRevenue(prevStart, prevEnd, { streamId: stream.id });
+  const prev = await collectedRevenue(prevStart, prevEnd, { streamId: stream.id });
   const growth = prev.amount > 0 ? ((month.amount - prev.amount) / prev.amount) * 100 : month.amount > 0 ? 100 : 0;
-  const totalAll = collectedRevenue("2000-01-01", "2999-12-31").amount;
+  const totalAll = (await collectedRevenue("2000-01-01", "2999-12-31")).amount;
   const contribution = totalAll > 0 ? (lifetime.amount / totalAll) * 100 : 0;
   const avg = lifetime.count ? lifetime.amount / lifetime.count : 0;
 
-  const months = monthlySeries(12);
-  const streamMonths = months.map((m) => ({
-    label: new Date(`${m.key}-02`).toLocaleDateString("en-US", { month: "short" }),
-    key: m.key,
-    value: collectedRevenue(`${m.key}-01`, new Date(Number(m.key.slice(0, 4)), Number(m.key.slice(5, 7)), 0).toISOString().slice(0, 10), { streamId: stream.id }).amount,
-  }));
+  const months = await monthlySeries(12);
+  const streamMonths = [];
+  for (const m of months) {
+    streamMonths.push({
+      label: new Date(`${m.key}-02`).toLocaleDateString("en-US", { month: "short" }),
+      key: m.key,
+      value: (await collectedRevenue(`${m.key}-01`, new Date(Number(m.key.slice(0, 4)), Number(m.key.slice(5, 7)), 0).toISOString().slice(0, 10), { streamId: stream.id })).amount,
+    });
+  }
 
-  const txRows = all<any>(
+  const txRows = await all<any>(
     `SELECT t.*, c.name AS client_name FROM transactions t LEFT JOIN clients c ON c.id = t.client_id
      WHERE t.demo = ? AND t.stream_id = ? ORDER BY t.tx_date DESC LIMIT 40`,
-    [demoFlag(), stream.id]
+    [await demoFlag(), stream.id]
   );
   const openTx = txRows.filter((t) => ["Pending", "Partially Paid", "Overdue"].includes(t.status));
 

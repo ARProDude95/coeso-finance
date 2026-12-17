@@ -14,7 +14,7 @@ import { streams, people, clients as clientRows } from "@/lib/lookups";
 
 export const dynamic = "force-dynamic";
 
-function ClientForm({ client }: { client?: any }) {
+async function ClientForm({ client }: { client?: any }) {
   return (
     <div className="form-grid">
       {client && <input type="hidden" name="id" value={client.id} />}
@@ -24,7 +24,7 @@ function ClientForm({ client }: { client?: any }) {
       <TextField name="phone" label="Contact number" defaultValue={client?.phone} />
       <SelectField name="category" label="Client category" defaultValue={client?.category ?? ""} options={[{ value: "", label: "Select" }, ...CLIENT_CATEGORIES.map((c) => ({ value: c, label: c }))]} />
       <SelectField name="source" label="Acquisition source" defaultValue={client?.source ?? ""} options={[{ value: "", label: "Select" }, ...CLIENT_SOURCES.map((c) => ({ value: c, label: c }))]} />
-      <SelectField name="salesperson_id" label="Assigned salesperson" defaultValue={client?.salesperson_id ?? ""} options={[{ value: "", label: "Unassigned" }, ...people().map((p) => ({ value: p.id, label: p.name }))]} />
+      <SelectField name="salesperson_id" label="Assigned salesperson" defaultValue={client?.salesperson_id ?? ""} options={[{ value: "", label: "Unassigned" }, ...(await people()).map((p) => ({ value: p.id, label: p.name }))]} />
       <div className="field full">
         <label htmlFor="client-notes">Notes</label>
         <textarea className="textarea" id="client-notes" name="notes" defaultValue={client?.notes ?? ""} />
@@ -33,7 +33,7 @@ function ClientForm({ client }: { client?: any }) {
   );
 }
 
-function DealForm({ deal, clients }: { deal?: any; clients: any[] }) {
+async function DealForm({ deal, clients }: { deal?: any; clients: any[] }) {
   return (
     <div className="form-grid">
       {deal && <input type="hidden" name="id" value={deal.id} />}
@@ -41,9 +41,9 @@ function DealForm({ deal, clients }: { deal?: any; clients: any[] }) {
       <SelectField name="client_id" label="Client" defaultValue={deal?.client_id ?? ""} options={[{ value: "", label: "Select client" }, ...clients.map((c) => ({ value: c.id, label: c.name }))]} />
       <TextField name="value" label="Deal value" type="number" step="0.01" min="0" defaultValue={deal?.value} required />
       <SelectField name="currency" label="Currency" defaultValue={deal?.currency ?? "USD"} options={CURRENCIES.map((c) => ({ value: c, label: c }))} />
-      <SelectField name="stream_id" label="Revenue category" defaultValue={deal?.stream_id ?? ""} options={[{ value: "", label: "Select stream" }, ...streams().map((s) => ({ value: s.id, label: s.name }))]} />
+      <SelectField name="stream_id" label="Revenue category" defaultValue={deal?.stream_id ?? ""} options={[{ value: "", label: "Select stream" }, ...(await streams()).map((s) => ({ value: s.id, label: s.name }))]} />
       <TextField name="expected_close" label="Expected close date" type="date" defaultValue={deal?.expected_close ?? addMonths(todayStr(), 1)} />
-      <SelectField name="salesperson_id" label="Assigned salesperson" defaultValue={deal?.salesperson_id ?? ""} options={[{ value: "", label: "Unassigned" }, ...people().map((p) => ({ value: p.id, label: p.name }))]} />
+      <SelectField name="salesperson_id" label="Assigned salesperson" defaultValue={deal?.salesperson_id ?? ""} options={[{ value: "", label: "Unassigned" }, ...(await people()).map((p) => ({ value: p.id, label: p.name }))]} />
       <SelectField name="status" label="Deal stage" defaultValue={deal?.status ?? "Lead"} options={DEAL_STATUSES.map((s) => ({ value: s, label: s }))} />
       <div className="field full">
         <label htmlFor="deal-notes">Notes</label>
@@ -60,7 +60,7 @@ export default async function ClientsPage({
 }) {
   const user = await getSession();
   const sp = await searchParams;
-  const base = setting("base_currency", "USD");
+  const base = await setting("base_currency", "USD");
   const tab = typeof sp.view === "string" ? sp.view : "clients";
   const q = typeof sp.q === "string" ? sp.q : "";
   const stage = typeof sp.stage === "string" ? sp.stage : "";
@@ -70,14 +70,14 @@ export default async function ClientsPage({
       COALESCE((SELECT SUM(${OUTSTANDING}) FROM transactions t WHERE t.client_id = c.id),0) AS outstanding,
       (SELECT COUNT(*) FROM deals d WHERE d.client_id = c.id) AS deal_count
     FROM clients c LEFT JOIN users u ON u.id = c.salesperson_id WHERE c.demo = ?`;
-  const clientParams: any[] = [demoFlag()];
+  const clientParams: any[] = [await demoFlag()];
   if (q) {
     clientSql += " AND (lower(c.name) LIKE ? OR lower(COALESCE(c.company,'')) LIKE ? OR lower(COALESCE(c.email,'')) LIKE ?)";
     const like = `%${q.toLowerCase()}%`;
     clientParams.push(like, like, like);
   }
   clientSql += " ORDER BY revenue DESC, c.name";
-  const clientsList = all<any>(clientSql, clientParams).map((c) => ({
+  const clientsList = (await all<any>(clientSql, clientParams)).map((c) => ({
     ...c,
     revenue: Number(c.revenue),
     outstanding: Number(c.outstanding),
@@ -86,7 +86,7 @@ export default async function ClientsPage({
   let dealSql = `SELECT d.*, c.name AS client_name, u.name AS owner, s.name AS stream_name FROM deals d
     LEFT JOIN clients c ON c.id = d.client_id LEFT JOIN users u ON u.id = d.salesperson_id
     LEFT JOIN revenue_streams s ON s.id = d.stream_id WHERE d.demo = ?`;
-  const dealParams: any[] = [demoFlag()];
+  const dealParams: any[] = [await demoFlag()];
   if (q) {
     dealSql += " AND (lower(d.name) LIKE ? OR lower(COALESCE(c.name,'')) LIKE ?)";
     const like = `%${q.toLowerCase()}%`;
@@ -97,13 +97,14 @@ export default async function ClientsPage({
     dealParams.push(stage);
   }
   dealSql += " ORDER BY d.created_at DESC, d.id DESC LIMIT 200";
-  const deals = all<any>(dealSql, dealParams);
+  const deals = await all<any>(dealSql, dealParams);
 
-  const summary = dealsSummary("2000-01-01", "2999-12-31");
+  const summary = await dealsSummary("2000-01-01", "2999-12-31");
   const totalClientRevenue = clientsList.reduce((s, c) => s + c.revenue, 0);
   const totalOutstanding = clientsList.reduce((s, c) => s + c.outstanding, 0);
   const canClients = can(user!.role, "manage:clients");
   const canDeals = can(user!.role, "manage:deals");
+  const dealClientRows = await clientRows();
 
   const stageRows = DEAL_STATUSES.map((s, i) => ({
     label: s,
@@ -128,7 +129,7 @@ export default async function ClientsPage({
           <>
             {canDeals && (
               <Drawer label="New deal" title="Create deal" action={saveDeal} submitLabel="Create deal" variant="default">
-                <DealForm clients={clientRows()} />
+                <DealForm clients={dealClientRows} />
               </Drawer>
             )}
             {canClients && (
@@ -299,7 +300,7 @@ export default async function ClientsPage({
                             {canDeals && (
                               <>
                                 <Drawer label="Edit" icon="edit" title={`Edit ${d.name}`} action={saveDeal} submitLabel="Save deal" triggerClassName="icon-btn" hideTriggerLabel>
-                                  <DealForm deal={d} clients={clientRows()} />
+                                  <DealForm deal={d} clients={dealClientRows} />
                                 </Drawer>
                                 <ConfirmAction action={deleteDeal} id={d.id} title={`Delete ${d.name}?`} message="This deal is removed from the pipeline. Revenue records are not affected." />
                               </>

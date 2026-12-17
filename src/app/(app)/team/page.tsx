@@ -46,15 +46,15 @@ export default async function TeamPage() {
   const user = await getSession();
   if (!user) redirect("/login");
   if (!can(user.role, "manage:users") && !can(user.role, "view:all-finance")) redirect("/");
-  const base = setting("base_currency", "USD");
+  const base = await setting("base_currency", "USD");
   const canManage = can(user.role, "manage:users");
 
-  const members = all<any>(
+  const members = await all<any>(
     `SELECT u.*, t.name AS team_name FROM users u LEFT JOIN sales_teams t ON t.id = u.team_id WHERE u.demo = ? ORDER BY u.role, u.name`,
-    [demoFlag()]
+    [await demoFlag()]
   );
-  const teamList = teams();
-  const logs = all<any>("SELECT * FROM activity_logs WHERE demo = ? ORDER BY id DESC LIMIT 40", [demoFlag()]);
+  const teamList = await teams();
+  const logs = await all<any>("SELECT * FROM activity_logs WHERE demo = ? ORDER BY id DESC LIMIT 40", [await demoFlag()]);
 
   return (
     <>

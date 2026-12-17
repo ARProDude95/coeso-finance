@@ -22,7 +22,7 @@ export default async function TransactionsPage({
 }) {
   const user = await getSession();
   const sp = await searchParams;
-  const base = setting("base_currency", "USD");
+  const base = await setting("base_currency", "USD");
   const str = (k: string) => (typeof sp[k] === "string" ? (sp[k] as string) : "");
   const q = str("q");
   const streamId = str("stream");
@@ -31,13 +31,13 @@ export default async function TransactionsPage({
   const from = str("from");
   const to = str("to");
 
-  const streamRows = streams(true);
-  const catRows = categories("revenue");
-  const clientRows = allClients();
-  const peopleRows = people();
+  const streamRows = await streams(true);
+  const catRows = await categories("revenue");
+  const clientRows = await allClients();
+  const peopleRows = await people();
 
   let where = "WHERE t.demo = ?";
-  const whereParams: any[] = [demoFlag()];
+  const whereParams: any[] = [await demoFlag()];
   if (q) {
     where += " AND (lower(t.title) LIKE ? OR lower(t.code) LIKE ? OR lower(COALESCE(t.client_name,'')) LIKE ? OR lower(COALESCE(t.invoice_no,'')) LIKE ?)";
     const like = `%${q.toLowerCase()}%`;
@@ -63,7 +63,7 @@ export default async function TransactionsPage({
     where += " AND t.tx_date <= ?";
     whereParams.push(to);
   }
-  const total = Number(get<any>(`SELECT COUNT(*) AS c FROM transactions t ${where}`, whereParams)?.c ?? 0);
+  const total = Number((await get<any>(`SELECT COUNT(*) AS c FROM transactions t ${where}`, whereParams))?.c ?? 0);
   const perPage = 25;
   const pageCount = Math.max(1, Math.ceil(total / perPage));
   const page = Math.min(pageCount, Math.max(1, Number(str("page") || 1)));
@@ -74,7 +74,7 @@ export default async function TransactionsPage({
     LEFT JOIN users u ON u.id = t.salesperson_id
     ${where}
     ORDER BY t.tx_date DESC, t.id DESC LIMIT ? OFFSET ?`;
-  const rows = all<any>(sql, [...whereParams, perPage, (page - 1) * perPage]);
+  const rows = await all<any>(sql, [...whereParams, perPage, (page - 1) * perPage]);
   const buildHref = (n: number) => {
     const p = new URLSearchParams();
     ["q", "stream", "status", "client", "from", "to"].forEach((k) => {
@@ -87,7 +87,7 @@ export default async function TransactionsPage({
   const ids = rows.map((r) => r.id);
   const paymentRows =
     ids.length > 0
-      ? all<any>(
+      ? await all<any>(
           `SELECT * FROM payments WHERE transaction_id IN (${ids.map(() => "?").join(",")}) ORDER BY paid_at DESC, id DESC`,
           ids
         )
@@ -130,7 +130,7 @@ export default async function TransactionsPage({
             </a>
             {canManage && (
               <Drawer label="New transaction" title="Add revenue transaction" action={saveTransaction} submitLabel="Create transaction">
-                <TransactionForm streams={streams()} categories={catRows} clients={clientRows} people={peopleRows} />
+                <TransactionForm streams={await streams()} categories={catRows} clients={clientRows} people={peopleRows} />
               </Drawer>
             )}
           </>
@@ -189,7 +189,7 @@ export default async function TransactionsPage({
             action={
               canManage ? (
                 <Drawer label="Add transaction" title="Add revenue transaction" action={saveTransaction} submitLabel="Create transaction" variant="primary">
-                  <TransactionForm streams={streams()} categories={catRows} clients={clientRows} people={peopleRows} />
+                  <TransactionForm streams={await streams()} categories={catRows} clients={clientRows} people={peopleRows} />
                 </Drawer>
               ) : undefined
             }
@@ -314,7 +314,7 @@ export default async function TransactionsPage({
                                 hideTriggerLabel
                                 wide
                               >
-                                <TransactionForm tx={t} streams={streams(true)} categories={catRows} clients={clientRows} people={peopleRows} />
+                                <TransactionForm tx={t} streams={streamRows} categories={catRows} clients={clientRows} people={peopleRows} />
                               </Drawer>
                               <ConfirmAction
                                 action={deleteTransaction}

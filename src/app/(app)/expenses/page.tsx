@@ -45,22 +45,22 @@ export default async function ExpensesPage({
 }) {
   const user = await getSession();
   const sp = await searchParams;
-  const base = setting("base_currency", "USD");
+  const base = await setting("base_currency", "USD");
   const range = resolveRange((sp.range as RangeKey) || "this-month", sp.from as string | undefined, sp.to as string | undefined);
   const q = typeof sp.q === "string" ? sp.q : "";
   const cat = typeof sp.cat === "string" ? sp.cat : "";
   const status = typeof sp.status === "string" ? sp.status : "";
 
-  const cats = categories("expense");
-  const totals = expensesTotal(range.start, range.end);
-  const revenue = collectedRevenue(range.start, range.end).amount;
+  const cats = await categories("expense");
+  const totals = await expensesTotal(range.start, range.end);
+  const revenue = (await collectedRevenue(range.start, range.end)).amount;
   const net = revenue - totals.paid;
-  const breakdown = expenseBreakdown(range.start, range.end);
-  const months = monthlySeries(12);
+  const breakdown = await expenseBreakdown(range.start, range.end);
+  const months = await monthlySeries(12);
 
   let sql = `SELECT e.*, c.name AS category_name, c.color FROM expenses e
     LEFT JOIN financial_categories c ON c.id = e.category_id WHERE e.demo = ? AND e.date >= ? AND e.date <= ?`;
-  const params: any[] = [demoFlag(), range.start, range.end];
+  const params: any[] = [await demoFlag(), range.start, range.end];
   if (q) {
     sql += " AND (lower(e.description) LIKE ? OR lower(COALESCE(e.vendor,'')) LIKE ?)";
     const like = `%${q.toLowerCase()}%`;
@@ -75,11 +75,11 @@ export default async function ExpensesPage({
     params.push(status);
   }
   sql += " ORDER BY e.date DESC, e.id DESC LIMIT 300";
-  const rows = all<any>(sql, params);
+  const rows = await all<any>(sql, params);
 
-  const outstanding = get<any>(
+  const outstanding = await get<any>(
     "SELECT COALESCE(SUM(base_amount),0) AS v, COUNT(*) AS c FROM expenses WHERE demo = ? AND status != 'Paid' AND date >= ? AND date <= ?",
-    [demoFlag(), range.start, range.end]
+    [await demoFlag(), range.start, range.end]
   );
   const canManage = can(user!.role, "manage:expenses");
 
