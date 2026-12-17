@@ -25,6 +25,8 @@ let periodRange: any;
 let periodMatches: any;
 let runBilling: any;
 let pickCompanyGoal: any;
+let setting: any;
+let restoreLiveBackup: any;
 let todayStr: any;
 let addDays: any;
 let addMonths: any;
@@ -33,7 +35,8 @@ let monthEnd: any;
 let monthKey: any;
 
 before(async () => {
-  ({ run, get, all, setSetting } = await import("../../src/lib/db"));
+  ({ run, get, all, setSetting, setting } = await import("../../src/lib/db"));
+  ({ restoreLiveBackup } = await import("../../src/lib/backup"));
   ({
     collectedRevenue,
     outstandingTotal,
@@ -528,6 +531,84 @@ describe("forecasting scenarios", () => {
     await setSetting("forecast_growth_optimistic", "25");
     const p = await projection("Optimistic");
     assert.equal(p.growth, 25);
+  });
+});
+
+describe("backup restore", () => {
+  const ownerRow = {
+    id: 7,
+    name: "Owner One",
+    email: "owner@restored.test",
+    password_hash: "salt:hash",
+    role: "OWNER",
+    team_id: null,
+    commission_rate: 0,
+    commission_fixed: 0,
+    target_amount: 0,
+    join_date: "2026-01-01",
+    status: "Active",
+    demo: 0,
+    created_at: "2026-01-01T00:00:00.000Z",
+  };
+
+  test("restores live records from a backup and keeps demo records", async () => {
+    await addTx({ amount: 100, status: "Paid" });
+    await run("INSERT INTO notifications (type, title, message, level, demo, created_at) VALUES ('x', 'Demo note', 'm', 'info', 1, ?)", [
+      new Date().toISOString(),
+    ]);
+    const backup = {
+      app: "Coeso Finance",
+      version: 1,
+      tables: {
+        settings: [
+          { key: "company_name", value: "Restored Co" },
+          { key: "demo_mode", value: "0" },
+        ],
+        users: [ownerRow],
+        transactions: [
+          {
+            id: 42,
+            code: "CTX-00042",
+            title: "Restored tx",
+            amount: 200,
+            currency: "USD",
+            rate_to_usd: 1,
+            base_amount: 200,
+            tx_date: "2026-02-01",
+            status: "Paid",
+            recurrence: "One-time",
+            demo: 0,
+            created_at: "2026-02-01T00:00:00.000Z",
+            updated_at: "2026-02-01T00:00:00.000Z",
+          },
+        ],
+      },
+    };
+    const res = await restoreLiveBackup(backup);
+    assert.equal(res.restored.transactions, 1);
+    const rows = await all("SELECT * FROM transactions WHERE demo = 0");
+    assert.equal(rows.length, 1);
+    assert.equal(rows[0].title, "Restored tx");
+    assert.equal(rows[0].id, 42);
+    assert.equal(await setting("company_name"), "Restored Co");
+    const user = await get("SELECT email FROM users WHERE demo = 0");
+    assert.equal(user.email, "owner@restored.test");
+    assert.equal(Number((await get("SELECT COUNT(*) AS c FROM notifications WHERE demo = 1")).c), 1);
+  });
+
+  test("rejects a backup without an owner account and keeps current data", async () => {
+    await addTx({ amount: 50, status: "Pending" });
+    const before = await get("SELECT COUNT(*) AS c FROM transactions WHERE demo = 0");
+    await assert.rejects(
+      () => restoreLiveBackup({ app: "Coeso Finance", version: 1, tables: { settings: [], users: [] } }),
+      /owner/i
+    );
+    const after = await get("SELECT COUNT(*) AS c FROM transactions WHERE demo = 0");
+    assert.equal(Number(after.c), Number(before.c));
+  });
+
+  test("rejects a file that is not a Coeso backup", async () => {
+    await assert.rejects(() => restoreLiveBackup({ hello: "world" }), /backup/i);
   });
 });
 

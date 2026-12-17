@@ -20,6 +20,7 @@ import { COLLECTED, goalProgress, rateFor } from "@/lib/analytics";
 import { seedDemo, clearDemo } from "@/lib/seed";
 import { createRenewalTransaction, intervalMonths, notifyPastDueSubscriptions, runBilling } from "@/lib/billing";
 import { companyGoalId, companyGoalKey } from "@/lib/companyGoal";
+import { restoreLiveBackup } from "@/lib/backup";
 import { monthStart, todayStr, addMonths, periodRange, periodMatches, prettyDate } from "@/lib/dates";
 import { fmtMoney } from "@/lib/format";
 import type { ActionResult } from "@/components/ui";
@@ -1083,6 +1084,28 @@ export async function clearDemoData(): Promise<ActionResult> {
   await setSetting("demo_mode", "0");
   await logActivity(user, "Deleted", "workspace", "demo", "Removed all demo records");
   return ok("Demo data removed. Live records were not touched.");
+}
+
+export async function restoreBackup(fd: FormData): Promise<ActionResult> {
+  const { user, error } = await guard("manage:settings");
+  if (!user) return fail(error!);
+  const file = fd.get("file");
+  if (!(file instanceof File) || file.size === 0) return fail("Choose a backup JSON file to restore.");
+  if (file.size > 20 * 1024 * 1024) return fail("The backup file must be 20 MB or smaller.");
+  let payload: any;
+  try {
+    payload = JSON.parse(await file.text());
+  } catch {
+    return fail("This file is not valid JSON. Choose a backup file downloaded from Settings → Data export.");
+  }
+  try {
+    const result = await restoreLiveBackup(payload);
+    const total = Object.values(result.restored).reduce((a, b) => a + b, 0);
+    await logActivity(user, "Restored", "backup", "", `Restored ${total} live record(s) from ${file.name}`);
+    return ok("Live records restored from the backup.");
+  } catch (err: any) {
+    return fail(err?.message ?? "Could not restore the backup.");
+  }
 }
 
 // ------------------------------------------------------------------ notifications

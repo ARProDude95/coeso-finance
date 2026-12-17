@@ -418,5 +418,35 @@ test("main user flows", async (t) => {
     assert.ok(Number(liveGoals.c) > 0, "live goals must stay");
   });
 
+  await t.test("settings restore loads live records back from a backup JSON", async () => {
+    const backupRes = await page.request.get(`${base}/api/backup`);
+    assert.equal(backupRes.status(), 200);
+    const backup = await backupRes.json();
+    assert.ok(backup.tables.goals.length > 0, "backup should include live goals");
+    backup.tables.goals[0].name = "Restored Goal Marker";
+    const backupFile = path.join(dataDir, "restore-test.json");
+    fs.writeFileSync(backupFile, JSON.stringify(backup));
+
+    const db = new DatabaseSync(path.join(dataDir, "coeso.db"));
+    db.exec("DELETE FROM goal_milestones");
+    db.exec("DELETE FROM goals WHERE demo = 0");
+    db.close();
+
+    await go(page, base, "/settings");
+    await page.getByRole("button", { name: "Restore", exact: true }).click();
+    const dlg = page.locator("dialog[open]");
+    await dlg.waitFor();
+    await dlg.locator('input[type="file"]').setInputFiles(backupFile);
+    await dlg.getByRole("button", { name: "Restore live data" }).click();
+    await page.waitForTimeout(800);
+    await settle(page);
+
+    await go(page, base, "/goals");
+    assert.ok(
+      await poll(async () => /Restored Goal Marker/.test(await page.locator("body").innerText())),
+      "restored goal should show on the goals page"
+    );
+  });
+
   await context.close();
 });

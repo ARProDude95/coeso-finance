@@ -5,7 +5,7 @@ import { prettyDate, todayStr } from "@/lib/dates";
 import { fmtMoney } from "@/lib/format";
 import { can, CURRENCIES } from "@/lib/types";
 import { PageHead, Card, CardHead, Badge, Note, TextField, SelectField } from "@/components/ui";
-import { ActionForm } from "@/components/Drawer";
+import { ActionForm, Drawer } from "@/components/Drawer";
 import { ConfirmAction, InlineButton } from "@/components/ConfirmAction";
 import { Icon } from "@/components/icons";
 import {
@@ -14,6 +14,7 @@ import {
   deleteCategory,
   saveCategory,
   saveSettings,
+  restoreBackup,
   setDemoMode,
 } from "@/app/actions/finance";
 import { changeOwnPassword } from "@/app/actions/auth";
@@ -228,6 +229,34 @@ export default async function SettingsPage() {
                 <a className="btn btn-sm btn-ghost" href="/api/backup">
                   <Icon name="download" size={12} /> JSON
                 </a>
+              </div>
+              <div className="divider" />
+              <div className="between" style={{ gap: 10 }}>
+                <div>
+                  <div className="small cell-strong">Restore from backup</div>
+                  <div className="small muted">Load live records back from a full backup JSON file.</div>
+                </div>
+                <Drawer
+                  label="Restore"
+                  icon="reports"
+                  title="Restore live records"
+                  subtitle="Upload a full backup JSON from Settings → Data export"
+                  action={restoreBackup}
+                  submitLabel="Restore live data"
+                  variant="ghost"
+                  triggerClassName="btn btn-sm btn-ghost"
+                >
+                  <div className="field">
+                    <label htmlFor="backup-file">Backup file (JSON)</label>
+                    <input className="input" id="backup-file" name="file" type="file" accept="application/json,.json" required />
+                  </div>
+                  <div className="mt-16">
+                    <Note tone="warn">
+                      This replaces all live records, including team accounts and settings, with the backup contents. Demo data
+                      is not changed. This cannot be undone.
+                    </Note>
+                  </div>
+                </Drawer>
               </div>
             </div>
           </Card>
