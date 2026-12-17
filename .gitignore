@@ -1,0 +1,21 @@
+# dependencies
+/node_modules
+
+# builds
+/.next
+/.next-test
+/out
+
+# local data and test artifacts
+/data/*.db
+/data/*.db-shm
+/data/*.db-wal
+/test-results
+*.tsbuildinfo
+
+# env
+.env
+.env.local
+
+# misc
+.DS_Store

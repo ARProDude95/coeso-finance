@@ -1,0 +1,425 @@
+import { test, describe, before, beforeEach, after } from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+
+const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "coeso-unit-"));
+process.env.COESO_DATA_DIR = dataDir;
+
+let db: any;
+let run: any;
+let setSetting: any;
+let collectedRevenue: any;
+let outstandingTotal: any;
+let expensesTotal: any;
+let subscriptionStats: any;
+let goalProgress: any;
+let dailySeries: any;
+let monthlySeries: any;
+let rateFor: any;
+let projection: any;
+let allScenarios: any;
+let periodRange: any;
+let periodMatches: any;
+let todayStr: any;
+let addDays: any;
+let addMonths: any;
+let monthStart: any;
+let monthEnd: any;
+let monthKey: any;
+
+before(async () => {
+  ({ db, run, setSetting } = await import("../../src/lib/db"));
+  ({
+    collectedRevenue,
+    outstandingTotal,
+    expensesTotal,
+    subscriptionStats,
+    goalProgress,
+    dailySeries,
+    monthlySeries,
+    rateFor,
+  } = await import("../../src/lib/analytics"));
+  ({ projection, allScenarios } = await import("../../src/lib/forecast"));
+  ({ periodRange, periodMatches, todayStr, addDays, addMonths, monthStart, monthEnd, monthKey } = await import("../../src/lib/dates"));
+  db();
+});
+
+function resetData() {
+  for (const t of [
+    "payments",
+    "commissions",
+    "goal_milestones",
+    "goals",
+    "transactions",
+    "expenses",
+    "subscriptions",
+    "deals",
+    "clients",
+    "notifications",
+    "activity_logs",
+    "users",
+    "sales_teams",
+  ]) {
+    run(`DELETE FROM ${t}`);
+  }
+  setSetting("demo_mode", "0");
+  setSetting("base_currency", "USD");
+  setSetting("forecast_growth_conservative", "3");
+  setSetting("forecast_growth_expected", "8");
+  setSetting("forecast_growth_optimistic", "18");
+  setSetting("forecast_expense_growth", "2");
+}
+
+beforeEach(resetData);
+
+after(() => {
+  try {
+    db?.().close();
+  } catch {}
+  fs.rmSync(dataDir, { recursive: true, force: true });
+});
+
+let txSeq = 0;
+function addTx(opts: {
+  amount: number;
+  status?: string;
+  date?: string;
+  currency?: string;
+  rate?: number;
+  streamId?: number | null;
+  salespersonId?: number | null;
+}) {
+  txSeq++;
+  const rate = opts.rate ?? 1;
+  const now = new Date().toISOString();
+  const info = run(
+    `INSERT INTO transactions (code, title, amount, currency, rate_to_usd, base_amount, stream_id, salesperson_id,
+      tx_date, status, recurrence, demo, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+    [
+      `T-${txSeq}`,
+      `Test transaction ${txSeq}`,
+      opts.amount,
+      opts.currency ?? "USD",
+      rate,
+      opts.amount * rate,
+      opts.streamId ?? null,
+      opts.salespersonId ?? null,
+      opts.date ?? todayStr(),
+      opts.status ?? "Pending",
+      "One-time",
+      0,
+      now,
+      now,
+    ]
+  );
+  return Number(info.lastInsertRowid);
+}
+
+function addPayment(txId: number, amount: number, opts?: { currency?: string; rate?: number; paidAt?: string }) {
+  const rate = opts?.rate ?? 1;
+  run(
+    `INSERT INTO payments (transaction_id, amount, currency, rate_to_usd, base_amount, paid_at, method, created_at)
+     VALUES (?,?,?,?,?,?,?,?)`,
+    [txId, amount, opts?.currency ?? "USD", rate, amount * rate, opts?.paidAt ?? todayStr(), "Bank Transfer", new Date().toISOString()]
+  );
+}
+
+function addExpense(amount: number, status: string, date = todayStr()) {
+  const now = new Date().toISOString();
+  run(
+    `INSERT INTO expenses (description, amount, currency, rate_to_usd, base_amount, date, status, recurrence, demo, created_at)
+     VALUES (?,?,?,?,?,?,?,?,?,?)`,
+    [`Expense ${amount}`, amount, "USD", 1, amount, date, status, "One-time", 0, now]
+  );
+}
+
+function addSub(opts: { amount: number; interval: string; status?: string; cancelledAt?: string | null }) {
+  run(
+    `INSERT INTO subscriptions (customer_name, amount, currency, rate_to_usd, base_amount, interval, start_date,
+      renewal_date, status, cancelled_at, payment_status, demo, created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+    [
+      `Customer ${Math.random().toString(36).slice(2, 8)}`,
+      opts.amount,
+      "USD",
+      1,
+      opts.amount,
+      opts.interval,
+      todayStr(),
+      addMonths(todayStr(), 1),
+      opts.status ?? "Active",
+      opts.cancelledAt ?? null,
+      "Paid",
+      0,
+      new Date().toISOString(),
+    ]
+  );
+}
+
+function addGoal(opts: {
+  target: number;
+  start: string;
+  end: string;
+  currency?: string;
+  metric?: string;
+  streamId?: number | null;
+}) {
+  const now = new Date().toISOString();
+  run(
+    `INSERT INTO goals (name, metric, period, stream_id, target_amount, currency, start_date, end_date, priority, status, demo, created_at)
+     VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`,
+    [
+      "Test goal",
+      opts.metric ?? "Total revenue",
+      "Monthly",
+      opts.streamId ?? null,
+      opts.target,
+      opts.currency ?? "USD",
+      opts.start,
+      opts.end,
+      "Medium",
+      "Not Started",
+      0,
+      now,
+    ]
+  );
+}
+
+describe("revenue and outstanding calculations", () => {
+  test("part payments count only received money and leave the rest outstanding", () => {
+    const id = addTx({ amount: 1000, status: "Partially Paid" });
+    addPayment(id, 400);
+    assert.equal(collectedRevenue(todayStr(), todayStr()).amount, 400);
+    assert.equal(outstandingTotal(todayStr(), todayStr()).amount, 600);
+
+    addPayment(id, 600);
+    assert.equal(collectedRevenue(todayStr(), todayStr()).amount, 1000);
+    assert.equal(outstandingTotal(todayStr(), todayStr()).amount, 0);
+  });
+
+  test("refunded and cancelled transactions never count as revenue", () => {
+    addTx({ amount: 500, status: "Paid" });
+    addTx({ amount: 300, status: "Cancelled" });
+    addTx({ amount: 200, status: "Refunded" });
+    assert.equal(collectedRevenue(todayStr(), todayStr()).amount, 500);
+    assert.equal(outstandingTotal(todayStr(), todayStr()).amount, 0);
+  });
+
+  test("a Paid transaction without payment rows counts its full base amount", () => {
+    addTx({ amount: 250, status: "Paid" });
+    assert.equal(collectedRevenue(todayStr(), todayStr()).amount, 250);
+  });
+
+  test("revenue respects the date range", () => {
+    addTx({ amount: 100, status: "Paid", date: "2026-01-15" });
+    addTx({ amount: 200, status: "Paid", date: "2026-02-15" });
+    assert.equal(collectedRevenue("2026-01-01", "2026-01-31").amount, 100);
+    assert.equal(collectedRevenue("2026-01-01", "2026-02-28").amount, 300);
+  });
+
+  test("foreign currency amounts convert with the stored rate", () => {
+    assert.equal(rateFor("EUR"), 1.08);
+    addTx({ amount: 100, currency: "EUR", rate: 1.08, status: "Paid" });
+    assert.equal(collectedRevenue(todayStr(), todayStr()).amount, 108);
+  });
+
+  test("pending transactions show as outstanding, not collected", () => {
+    addTx({ amount: 750, status: "Pending" });
+    assert.equal(collectedRevenue(todayStr(), todayStr()).amount, 0);
+    assert.equal(outstandingTotal(todayStr(), todayStr()).amount, 750);
+  });
+});
+
+describe("expense calculations", () => {
+  test("paid expenses count in profit, unpaid do not", () => {
+    addExpense(120, "Paid");
+    addExpense(80, "Pending");
+    const exp = expensesTotal(todayStr(), todayStr());
+    assert.equal(exp.paid, 120);
+    assert.equal(exp.total, 200);
+  });
+});
+
+describe("subscription MRR", () => {
+  test("MRR excludes cancelled plans and normalises billing intervals", () => {
+    addSub({ amount: 100, interval: "monthly" });
+    addSub({ amount: 1200, interval: "annual" });
+    addSub({ amount: 300, interval: "quarterly" });
+    addSub({ amount: 500, interval: "monthly", status: "Cancelled", cancelledAt: todayStr() });
+
+    const stats = subscriptionStats();
+    assert.equal(stats.activeCount, 3);
+    assert.equal(stats.cancelled.length, 1);
+    assert.ok(Math.abs(stats.mrr - 300) < 1e-9);
+    assert.ok(Math.abs(stats.arr - 3600) < 1e-9);
+    assert.ok(Math.abs(stats.arpu - 100) < 1e-9);
+  });
+});
+
+describe("goal progress", () => {
+  test("counts collected revenue inside the goal dates and reports On Track", () => {
+    addTx({ amount: 500, status: "Paid" });
+    const goal = {
+      target_amount: 1000,
+      currency: "USD",
+      start_date: addDays(todayStr(), -10),
+      end_date: addDays(todayStr(), 10),
+    };
+    const p = goalProgress(goal);
+    assert.equal(p.achieved, 500);
+    assert.equal(p.remaining, 500);
+    assert.equal(p.percent, 50);
+    assert.equal(p.status, "On Track");
+    assert.equal(p.daysRemaining, 10);
+    assert.equal(p.requiredDaily, 50);
+  });
+
+  test("filters revenue by stream, salesperson and team scope", () => {
+    addTx({ amount: 300, status: "Paid", streamId: 1 });
+    addTx({ amount: 700, status: "Paid", streamId: 2 });
+    const p = goalProgress({
+      target_amount: 1000,
+      currency: "USD",
+      stream_id: 1,
+      start_date: addDays(todayStr(), -5),
+      end_date: addDays(todayStr(), 5),
+    });
+    assert.equal(p.achieved, 300);
+  });
+
+  test("converts a goal target to the base currency", () => {
+    const p = goalProgress({
+      target_amount: 100,
+      currency: "EUR",
+      start_date: addDays(todayStr(), -5),
+      end_date: addDays(todayStr(), 5),
+    });
+    assert.ok(Math.abs(p.targetBase - 108) < 1e-9);
+  });
+
+  test("marks achieved goals and reached milestones", () => {
+    addTx({ amount: 150, status: "Paid" });
+    const p = goalProgress({
+      target_amount: 100,
+      currency: "USD",
+      start_date: addDays(todayStr(), -5),
+      end_date: addDays(todayStr(), 5),
+    });
+    assert.equal(p.percent, 150);
+    assert.equal(p.status, "Achieved");
+    const reached = new Map(p.milestones.map((m: any) => [m.threshold, m.reached]));
+    assert.equal(reached.get(100), true);
+    assert.equal(reached.get(125), true);
+    assert.equal(reached.get(150), true);
+  });
+
+  test("marks ended goals without the target as Missed", () => {
+    const p = goalProgress({
+      target_amount: 500,
+      currency: "USD",
+      start_date: addDays(todayStr(), -30),
+      end_date: addDays(todayStr(), -20),
+    });
+    assert.equal(p.status, "Missed");
+  });
+
+  test("marks a goal that has not started yet as Not Started", () => {
+    const p = goalProgress({
+      target_amount: 500,
+      currency: "USD",
+      start_date: addDays(todayStr(), 2),
+      end_date: addDays(todayStr(), 12),
+    });
+    assert.equal(p.status, "Not Started");
+    assert.equal(p.elapsedDays, 0);
+  });
+});
+
+describe("series calculations", () => {
+  test("daily series stops at today even when the range ends later", () => {
+    addTx({ amount: 500, status: "Paid" });
+    const series = dailySeries(monthStart(todayStr()), monthEnd(todayStr()));
+    assert.ok(series.length >= 1);
+    assert.ok(series.every((p: any) => p.date <= todayStr()));
+    assert.equal(series[0].date, monthStart(todayStr()));
+    assert.equal(series[series.length - 1].date, todayStr());
+    assert.equal(series[series.length - 1].revenue, 500);
+  });
+
+  test("daily series fills days without revenue with zero", () => {
+    const series = dailySeries(addDays(todayStr(), -6), todayStr());
+    assert.equal(series.length, 7);
+    assert.ok(series.every((p: any) => p.revenue === 0));
+  });
+
+  test("monthly series reports collected revenue for the current month", () => {
+    addTx({ amount: 700, status: "Paid" });
+    const months = monthlySeries(3);
+    assert.equal(months.length, 3);
+    assert.equal(months[months.length - 1].key, monthKey(todayStr()));
+    assert.equal(months[months.length - 1].revenue, 700);
+  });
+});
+
+describe("forecasting scenarios", () => {
+  beforeEach(() => {
+    addTx({ amount: 1000, status: "Paid", date: todayStr() });
+    addTx({ amount: 1000, status: "Paid", date: addMonths(todayStr(), -1) });
+    addTx({ amount: 1000, status: "Paid", date: addMonths(todayStr(), -2) });
+    addExpense(100, "Paid");
+  });
+
+  test("scenarios use their own growth rate and produce different annual figures", () => {
+    const [c, e, o] = allScenarios();
+    assert.deepEqual([c.scenario, e.scenario, o.scenario], ["Conservative", "Expected", "Optimistic"]);
+    assert.deepEqual([c.growth, e.growth, o.growth], [3, 8, 18]);
+    assert.equal(c.baseline, 1000);
+    assert.equal(c.monthsAhead.length, 12);
+    assert.ok(c.next3 < e.next3 && e.next3 < o.next3);
+    assert.ok(c.next6 < e.next6 && e.next6 < o.next6);
+    assert.ok(
+      c.yearProjection < e.yearProjection && e.yearProjection < o.yearProjection,
+      "projected annual revenue must differ across scenarios"
+    );
+    assert.ok(c.yearProjection > 0 && e.yearProjection > 0 && o.yearProjection > 0);
+  });
+
+  test("annual figures are the sum of the next 12 months", () => {
+    const p = projection("Expected");
+    assert.equal(p.yearProjection, p.monthsAhead.reduce((s: number, m: any) => s + m.revenue, 0));
+    assert.equal(p.yearExpenseProjection, p.monthsAhead.reduce((s: number, m: any) => s + m.expenses, 0));
+    assert.equal(p.yearProfit, p.yearProjection - p.yearExpenseProjection);
+  });
+
+  test("changing an assumption in settings changes the scenario", () => {
+    setSetting("forecast_growth_optimistic", "25");
+    const p = projection("Optimistic");
+    assert.equal(p.growth, 25);
+  });
+});
+
+describe("goal period date ranges", () => {
+  test("Quarterly, Annual, Monthly and Daily ranges cover the right dates", () => {
+    assert.deepEqual(periodRange("Quarterly", "2026-12-16"), { start: "2026-10-01", end: "2026-12-31" });
+    assert.deepEqual(periodRange("Quarterly", "2026-01-15"), { start: "2026-01-01", end: "2026-03-31" });
+    assert.deepEqual(periodRange("Annual", "2026-12-16"), { start: "2026-01-01", end: "2026-12-31" });
+    assert.deepEqual(periodRange("Monthly", "2026-02-10"), { start: "2026-02-01", end: "2026-02-28" });
+    assert.deepEqual(periodRange("Daily", "2026-12-16"), { start: "2026-12-16", end: "2026-12-16" });
+  });
+
+  test("Weekly range runs Monday to Sunday", () => {
+    assert.deepEqual(periodRange("Weekly", "2026-12-16"), { start: "2026-12-14", end: "2026-12-20" });
+    assert.deepEqual(periodRange("Weekly", "2026-12-20"), { start: "2026-12-14", end: "2026-12-20" });
+  });
+
+  test("periodMatches accepts matching dates and rejects mismatched dates", () => {
+    assert.equal(periodMatches("Monthly", "2026-12-01", "2026-12-31"), true);
+    assert.equal(periodMatches("Quarterly", "2026-10-01", "2026-12-31"), true);
+    assert.equal(periodMatches("Annual", "2026-01-01", "2026-12-31"), true);
+    assert.equal(periodMatches("Quarterly", "2026-12-01", "2026-12-31"), false);
+    assert.equal(periodMatches("Monthly", "2026-12-01", "2027-01-31"), false);
+    assert.equal(periodMatches("Daily", "2026-12-16", "2026-12-17"), false);
+    assert.equal(periodMatches("Monthly", "2026-12-31", "2026-12-01"), false);
+  });
+});

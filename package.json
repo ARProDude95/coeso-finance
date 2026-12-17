@@ -1,0 +1,27 @@
+{
+  "name": "coeso-finance",
+  "version": "1.0.0",
+  "private": true,
+  "scripts": {
+    "dev": "next dev -p 3000",
+    "build": "next build",
+    "start": "next start -p 3000",
+    "typecheck": "tsc --noEmit",
+    "test": "npm run test:unit && npm run test:flows",
+    "test:unit": "node --import tsx --test tests/unit/finance.test.ts",
+    "test:flows": "node --import tsx --test tests/flows/flows.test.ts"
+  },
+  "dependencies": {
+    "next": "^15.5.7",
+    "react": "19.1.0",
+    "react-dom": "19.1.0"
+  },
+  "devDependencies": {
+    "@types/node": "22.10.2",
+    "@types/react": "19.1.8",
+    "@types/react-dom": "19.1.6",
+    "playwright": "^1.62.1",
+    "tsx": "^4.23.16",
+    "typescript": "5.7.2"
+  }
+}
